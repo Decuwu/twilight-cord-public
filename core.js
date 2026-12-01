@@ -599,18 +599,11 @@ html[data-tw-lite][data-tw-main] *{backdrop-filter:none!important;-webkit-backdr
       }, 1000);
       return () => waiters.delete(w);
     },
-    // Twilight's own status in the DM / friends lists: active, or idle while Claude is out of usage (set from the replies, no polling).
-    limited: () => { const l = ls.get('asstLimit', null); return !!(l && l.until > Date.now()); },
-    asstUsage(r) {
-      if (!r || typeof r.limited !== 'boolean') return;
-      const was = this.limited(); ls.set('asstLimit', r.limited ? { until: r.until || Date.now() + 1800000 } : null);
-      if (was !== this.limited()) this.debug?.paintAsst?.();
-    },
     // Ask the main process for something (window glass mode, relaunch). Resolves with its answer, or null if nothing answers.
     cmd(cmd, ms = 4000) {
       return new Promise(res => {
         const id = Math.random().toString(36).slice(2);
-        const on = e => { try { const d = JSON.parse(e.detail); if (d.id === id) { window.removeEventListener('twilight-reply', on); if (cmd?.type === 'ask' || cmd?.type === 'agent') window.Twilight.asstUsage(d.r); res(d.r); } } catch {} };
+        const on = e => { try { const d = JSON.parse(e.detail); if (d.id === id) { window.removeEventListener('twilight-reply', on); res(d.r); } } catch {} };
         window.addEventListener('twilight-reply', on);
         setTimeout(() => { window.removeEventListener('twilight-reply', on); res(null); }, ms);
         window.dispatchEvent(new CustomEvent('twilight-cmd', { detail: JSON.stringify({ id, cmd }) }));

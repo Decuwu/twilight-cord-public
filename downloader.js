@@ -19,6 +19,9 @@ const TOOLS = [
   { name: 'ffmpeg', files: ['ffmpeg.exe', 'ffprobe.exe'], url: 'https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip', zip: true },
   { name: 'deno', files: ['deno.exe'], url: 'https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip', zip: true },
 ];
+// Picture posts yt-dlp can't do, fetched from each site's own public data (sitePics below). X goes there first: one call gives photos and videos.
+const PIC_FIRST = /(?:^|\.)(?:x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com|fixvx\.com)$/i;
+const PIC_HOSTS = /(?:^|\.)(?:instagram\.com|x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com|reddit\.com|redd\.it|imgur\.com|bsky\.app|tumblr\.com|pinterest\.[a-z.]+|pin\.it|tiktok\.com|threads\.(?:net|com)|deviantart\.com|artstation\.com|pixiv\.net|flickr\.com|facebook\.com)$/i;
 const exe = n => path.join(BIN, n + '.exe');
 const have = t => t.files.every(f => fs.existsSync(path.join(BIN, f)));
 
@@ -48,8 +51,26 @@ function run(bin, args, o = {}) {
 const setup = { state: 'idle', step: '', pct: 0, error: '' };
 let setupP = null;
 
+// Names are looked up too, so an ordinary-looking domain that points at the home network is refused like the address itself.
+const BLOCKED = 'That link points at this PC or the home network, so it won\'t be fetched';
+async function isLocal(h) {
+  if (localHost(h)) return true;
+  try { return (await require('dns').promises.lookup(String(h).replace(/^\[|\]$/g, ''), { all: true })).some(a => localHost(a.address)); } catch { return false; } // unknown name: the fetch itself fails
+}
+// fetch() that follows redirects one step at a time and checks where each one leads before going there.
+async function safeFetch(url, headers) {
+  let u = new URL(url);
+  for (let hop = 0; hop <= 10; hop++) {
+    if (!/^https?:$/.test(u.protocol) || await isLocal(u.hostname)) throw new Error(BLOCKED);
+    const r = await fetch(u.href, { redirect: 'manual', headers });
+    const to = r.status >= 300 && r.status < 400 && r.headers.get('location'); if (!to) return r;
+    await r.body?.cancel(); u = new URL(to, u);
+  }
+  throw new Error('too many redirects');
+}
+
 async function fetchTo(url, dest, onPct) {
-  const r = await fetch(url, { redirect: 'follow', headers: { 'User-Agent': 'twilight-cord' } });
+  const r = await safeFetch(url, { 'User-Agent': 'twilight-cord' });
   if (!r.ok || !r.body) throw new Error(`download failed (${r.status})`);
   const total = +r.headers.get('content-length') || 0; let done = 0;
   const f = fs.createWriteStream(dest);
@@ -104,7 +125,8 @@ const IMG = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
 const IMG_CONVERT = new Set(['heic', 'heif', 'avif', 'bmp', 'tif', 'tiff', 'jfif']);
 const MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg' };
 
-const pub = j => ({ id: j.id, status: j.status, stage: j.stage, pct: Math.round(j.pct), error: j.error, site: j.site, title: j.title,
+// more: 'yes' = the post had over 10 items and only 10 were taken; 'maybe' = 10 came back and the site didn't say how many there are.
+const pub = j => ({ id: j.id, more: j.more || j.total > 10 ? 'yes' : !j.exact && !j.total && j.files.length >= 10 ? 'maybe' : '', status: j.status, stage: j.stage, pct: Math.round(j.pct), error: j.error, site: j.site, title: j.title,
   files: j.files.map(f => ({ path: f.path, name: f.name, mime: f.mime, size: f.size, kind: f.kind, note: f.note || '' })) });
 const prog = (j, stage, pct) => { pct = Math.max(0, Math.min(100, pct)); if (j.stage === stage && pct < j.pct) return; j.stage = stage; j.pct = pct; };
 
@@ -131,20 +153,78 @@ async function ytdlp(j, dir, cookies) {
     '--ffmpeg-location', BIN, '-P', dir, '-o', '%(playlist_index|0)03d_%(title).60B.%(ext)s',
     ...fmt, '--match-filter', filters.join(' & '),
     yt ? '--no-playlist' : '--yes-playlist', '--playlist-items', '1:10',
+    ...(yt ? [] : ['--ignore-no-formats-error', '--ignore-errors']), // a picture slide in a post (Instagram carousels) no longer stops the videos after it
+    '--print', 'video:TWITEM|%(playlist_index|0)s|%(vcodec|none)s|%(acodec|none)s|%(playlist_count|0)s|%(thumbnail|)s',
+    ...(o.strict ? ['--use-extractors', 'default,-generic'] : []), // strict (someone else asked): real site extractors only, never "fetch whatever page this is"
     '--no-simulate', '--progress', '--print', 'before_dl:TWINFO|%(extractor_key)s|%(title).80s',
     '--progress-template', 'download:TWPROG|%(info.playlist_index)s|%(info.n_entries)s|%(progress.filename)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s',
     ...(cookies ? ['--cookies-from-browser', cookies] : []), j.url];
   const parts = new Map();
-  await run(exe('yt-dlp'), args, { signal: j.abort.signal, timeout: 30 * 60000, cwd: dir, line: l => {
+  try { await run(exe('yt-dlp'), args, { signal: j.abort.signal, timeout: 30 * 60000, cwd: dir, line: l => {
     if (l.startsWith('TWINFO|')) { const [, site, title] = l.split('|'); j.site ||= site; j.title ||= title; return; }
+    if (l.startsWith('TWITEM|')) { const [, idx, vc, ac, count, ...th] = l.split('|'); j.total = Math.max(j.total || 0, +count || 0); (j.items ||= []).push({ idx: +idx || 0, pic: (!vc || vc === 'none' || vc === 'NA') && (!ac || ac === 'none' || ac === 'NA'), thumb: th.join('|') }); return; }
     if (!l.startsWith('TWPROG|')) { j.log.push(l); if (j.log.length > 200) j.log.shift(); return; }
     const [, idx, n, file, d, t, est] = l.split('|');
     parts.set(file, { d: +d || 0, t: +t || +est || 0 });
     let D = 0, T = 0; for (const p of parts.values()) { D += p.d; T += p.t; }
     const c = +n || 1, i = +idx || 1, item = T ? D / T : 0;
     prog(j, 'downloading', c > 1 ? ((i - 1 + item) / c) * 100 : item * 100);
-  } });
-  if (!(await listFiles(dir)).length && o.maxMin > 0) throw Object.assign(new Error(`Skipped: longer than ${o.maxMin} minutes (change the limit in the Download page), or a live stream`), { skip: true });
+  } }); } finally { await pics(j, dir).catch(() => {}); } // pictures too when one item of the post failed
+  if (!(await listFiles(dir)).length && o.maxMin > 0 && !PIC_HOSTS.test(j.host)) throw Object.assign(new Error(`Skipped: longer than ${o.maxMin} minutes (change the limit in the Download page), or a live stream`), { skip: true });
+}
+
+// Items yt-dlp found with nothing to download (a photo in a post): their picture is the item's own image on the site's CDN, saved under the
+// same number so the order stays as posted. Only https, never this PC or the home network.
+async function pics(j, dir) {
+  const have = new Set((await listFiles(dir)).map(f => path.basename(f).slice(0, 3)));
+  for (const it of (j.items || []).filter(x => x.pic && x.thumb).slice(0, 10)) {
+    const n = String(it.idx).padStart(3, '0'); if (have.has(n)) continue;
+    let u; try { u = new URL(it.thumb); } catch { continue; } if (u.protocol !== 'https:' || localHost(u.hostname)) continue;
+    const ext = (u.pathname.match(/\.(jpe?g|png|webp|heic|avif)$/i)?.[1] || 'jpg').toLowerCase();
+    try { await fetchTo(u.href, path.join(dir, `${n}_picture.${ext}`), () => {}); have.add(n); } catch (e) { j.log.push(`picture ${n} failed: ${e.message}`); }
+  }
+}
+
+// ---- picture posts from the sites' own public data (no extra programs). Each returns up to 10 media links in post order.
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) twilight-cord';
+async function getJSON(url) { const r = await safeFetch(url, { 'User-Agent': UA, Accept: 'application/json' }); if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`); return r.json(); }
+async function sitePics(j) {
+  const u = new URL(j.url), h = u.hostname.replace(/^(www|m|old|new|mobile)\./, ''), out = [], add = (url, kind) => { if (!url) return; if (out.length < 10) out.push({ url, kind }); else j.more = true; };
+  if (PIC_FIRST.test(h)) { // X: FxTwitter's public API (photos, videos and GIFs of the post, in order)
+    const id = u.pathname.match(/\/status(?:es)?\/(\d+)/)?.[1]; if (!id) return out;
+    const t = (await getJSON(`https://api.fxtwitter.com/status/${id}`)).tweet; if (!t) return out;
+    j.site ||= 'X'; j.title ||= t.author?.screen_name ? `${t.author.screen_name}_${id}` : id;
+    for (const m of t.media?.all || []) add(m.url, m.type === 'photo' ? 'image' : 'video');
+  } else if (h === 'bsky.app') { // Bluesky: the public AppView
+    const [, who, rkey] = u.pathname.match(/^\/profile\/([^/]+)\/post\/([^/?#]+)/) || []; if (!rkey) return out;
+    const did = who.startsWith('did:') ? who : (await getJSON(`https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(who)}`)).did;
+    const post = (await getJSON(`https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts?uris=${encodeURIComponent(`at://${did}/app.bsky.feed.post/${rkey}`)}`)).posts?.[0]; if (!post) return out;
+    j.site ||= 'Bluesky'; j.title ||= `${post.author?.handle || 'bluesky'}_${rkey}`;
+    const e = post.embed || {}, imgs = e.images || e.media?.images || []; for (const i of imgs) add(i.fullsize || i.thumb, 'image');
+  } else if (/(^|\.)(reddit\.com|redd\.it)$/.test(h)) { // Reddit: the post's .json (galleries, single pictures)
+    let id = u.pathname.match(/\/(?:comments|gallery)\/([a-z0-9]+)/i)?.[1] || (h === 'redd.it' ? u.pathname.slice(1).split('/')[0] : null);
+    if (!id && /\/s\//.test(u.pathname)) { const r = await safeFetch(j.url, { 'User-Agent': UA }); id = new URL(r.url).pathname.match(/\/comments\/([a-z0-9]+)/i)?.[1]; }
+    if (!id) return out;
+    let d = (await getJSON(`https://www.reddit.com/comments/${id}.json?raw_json=1`))?.[0]?.data?.children?.[0]?.data; if (!d) return out; if (d.crosspost_parent_list?.[0]) d = d.crosspost_parent_list[0];
+    j.site ||= 'Reddit'; j.title ||= d.title || id;
+    if (d.is_gallery && d.gallery_data?.items) for (const it of d.gallery_data.items) { const m = d.media_metadata?.[it.media_id]; const s = m?.s; if (s) add(s.mp4 || s.gif || s.u, s.mp4 ? 'video' : 'image'); }
+    else if (/\.(jpe?g|png|gif|webp)$/i.test(d.url || '')) add(d.url, 'image');
+  } else if (/(^|\.)imgur\.com$/.test(h)) { // Imgur albums and posts: the API the site itself uses
+    const id = u.pathname.match(/^\/(?:a|gallery|t\/[^/]+)\/(?:[^/]*-)?([A-Za-z0-9]{5,8})$/)?.[1]; if (!id) return out;
+    const a = await getJSON(`https://api.imgur.com/post/v1/albums/${id}?client_id=546c25a59c58ad7&include=media`);
+    j.site ||= 'Imgur'; j.title ||= a.title || id; for (const m of a.media || []) add(m.url, /^video/.test(m.mime_type || '') ? 'video' : 'image');
+  }
+  return out;
+}
+async function pullPics(j, dir) {
+  const list = await sitePics(j); let n = 0;
+  for (const [i, m] of list.entries()) {
+    let u; try { u = new URL(m.url); } catch { continue; } if (u.protocol !== 'https:' || localHost(u.hostname)) continue;
+    const ext = (u.pathname.match(/\.(jpe?g|png|gif|webp|mp4|mov|webm)$/i)?.[1] || (m.kind === 'video' ? 'mp4' : 'jpg')).toLowerCase();
+    await fetchTo(u.href, path.join(dir, `${String(i + 1).padStart(3, '0')}_media.${ext}`), x => prog(j, 'downloading', ((i + x) / list.length) * 100)); n++;
+  }
+  if (n) j.exact = true; // the site's own list was read in full, so j.more says whether anything was left out
+  return n;
 }
 
 async function probe(f) {
@@ -217,7 +297,11 @@ async function work(j) {
     const raw = path.join(j.dir, 'raw');
     const tries = j.opts.cookies ? [null, j.opts.cookies] : [null]; // anonymous first; your browser's sign-in only if that fails
     let files = []; const errs = [];
-    for (const ck of tries) {
+    if (PIC_FIRST.test(j.host) && j.opts.mode !== 'audio') { // X: one call gives every photo and video of the post
+      try { await fsp.rm(raw, { recursive: true, force: true }); await fsp.mkdir(raw, { recursive: true }); if (await pullPics(j, raw)) { files = await listFiles(raw); log(`${j.id} ${j.url} downloaded from FxTwitter`); } }
+      catch (e) { log(`${j.id} FxTwitter failed: ${e.message}`); }
+    }
+    for (const ck of files.length ? [] : tries) {
       if (j.abort.signal.aborted) throw new Error('Cancelled');
       const label = 'yt-dlp' + (ck ? ` + ${ck} sign-in` : '');
       try {
@@ -226,7 +310,12 @@ async function work(j) {
         files = await listFiles(raw);
         if (files.length) { log(`${j.id} ${j.url} downloaded with ${label}`); break; }
         errs.push('Nothing to download there');
-      } catch (e) { if (e.skip) throw e; errs.push(cleanErr(e)); log(`${j.id} ${label} failed: ${cleanErr(e)}`); }
+      } catch (e) { if (e.skip) throw e; errs.push(cleanErr(e)); log(`${j.id} ${label} failed: ${cleanErr(e)}`);
+        files = await listFiles(raw); if (files.length) { log(`${j.id} kept the ${files.length} item(s) that did download`); break; } }
+      if (!files.length && PIC_HOSTS.test(j.host) && j.opts.mode !== 'audio' && !ck) { // a picture post: yt-dlp only does videos
+        try { await fsp.rm(raw, { recursive: true, force: true }); await fsp.mkdir(raw, { recursive: true }); if (await pullPics(j, raw)) { files = await listFiles(raw); log(`${j.id} ${j.url} downloaded from the site's own data`); break; } }
+        catch (e) { errs.unshift(String(e.message || e)); log(`${j.id} site pictures failed: ${e.message}`); }
+      }
     }
     if (!files.length) throw Object.assign(new Error(errs.at(-1) || 'Nothing to download there'), { clean: true });
     j.status = 'processing'; prog(j, 'processing', 0);
@@ -262,6 +351,27 @@ async function clip(paths) {
 }
 
 // Old leftovers (a crash mid-download, an unsent job) are cleared once per run.
+// Links that point at this PC or the home network (loopback, private, link-local, CGNAT, unspecified; IPv4 in any notation, IPv6, and
+// names that only make sense locally). Never fetched, whoever asks: there is nothing to download there and it reaches devices behind the router.
+function localHost(h) {
+  h = String(h || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!h || !h.includes('.') && !h.includes(':')) return true; // "localhost", "router", other single-label names
+  if (/(^|\.)(localhost|local|lan|home|internal|intranet|corp|home\.arpa|localdomain)$/.test(h)) return true;
+  if (h.includes(':')) { // IPv6
+    if (h === '::' || h === '::1' || /^f[cd]/.test(h) || /^fe[89ab]/.test(h)) return true;
+    const m = /^::ffff:(.+)$/.exec(h); if (m) return localHost(m[1].includes('.') ? m[1] : '0.0.0.0'); return false;
+  }
+  if (/^[\d.x]+$/.test(h) || /^0x[\da-f]+$/.test(h) || /^\d+$/.test(h)) { // numeric IPv4, including 0x.. / octal / single-number forms
+    const parts = h.split('.'); if (parts.length > 4) return true;
+    const nums = parts.map(p => /^0x/.test(p) ? parseInt(p, 16) : /^0\d/.test(p) ? parseInt(p, 8) : +p); if (nums.some(n => !Number.isFinite(n) || n < 0)) return true;
+    let v = 0; for (let i = 0; i < nums.length - 1; i++) { if (nums[i] > 255) return true; v = v * 256 + nums[i]; }
+    v = v * 256 ** (5 - nums.length) + nums[nums.length - 1]; if (v > 0xffffffff) return true;
+    const a = Math.floor(v / 2 ** 24), b = Math.floor(v / 2 ** 16) % 256;
+    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+  }
+  return false;
+}
+exports._localHost = localHost; // for tests
 let swept = false;
 const sweep = async () => { if (swept) return; swept = true; try { for (const n of await fsp.readdir(TMP)) { if (n === '_clip') continue; const p = path.join(TMP, n), s = await fsp.stat(p); if (Date.now() - s.mtimeMs > 6 * 3600000) await fsp.rm(p, { recursive: true, force: true }); } } catch {} };
 
@@ -274,12 +384,13 @@ exports.cmd = async c => {
         const url = String(c.url || '').trim();
         let u; try { u = new URL(url); } catch { return { error: 'That isn\'t a link' }; }
         if (!/^https?:$/.test(u.protocol)) return { error: 'That isn\'t a web link' };
+        if (await isLocal(u.hostname)) return { error: BLOCKED };
         await fsp.mkdir(TMP, { recursive: true }); sweep();
         const o = c.opts || {}, id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
         const j = { id, url, host: u.host.toLowerCase(), status: 'setup', stage: 'setup', pct: 0, error: '', files: [], log: [], site: '', title: '',
           dir: path.join(TMP, id), abort: new AbortController(),
           opts: { mode: ['video', 'audio', 'gif'].includes(o.mode) ? o.mode : 'video', limitMB: Math.max(1, Math.min(2000, +o.limitMB || 10)), maxH: [360, 480, 720, 1080, 1440].includes(+o.maxH) ? +o.maxH : 720,
-            maxMin: Math.max(0, Math.min(600, +o.maxMin || 0)), cookies: /^(firefox|chrome|edge|brave|opera|vivaldi|chromium)$/.test(o.cookies || '') ? o.cookies : '' } };
+            maxMin: Math.max(0, Math.min(600, +o.maxMin || 0)), strict: !!o.strict, cookies: !o.strict && /^(firefox|chrome|edge|brave|opera|vivaldi|chromium)$/.test(o.cookies || '') ? o.cookies : '' } };
         await fsp.mkdir(j.dir, { recursive: true });
         jobs.set(id, j); work(j);
         return pub(j);

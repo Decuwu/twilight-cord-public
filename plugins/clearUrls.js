@@ -10,8 +10,13 @@ Twilight.definePlugin({
       try {
         const u = new URL(link), yt = /(^|\.)(youtu\.be|youtube\.com|spotify\.com)$/.test(u.hostname);
         let hit = false;
+        // YouTube: a video link picked up inside an auto-made Mix carries list=RD..., index and start_radio. Real playlists
+        // (PL..., OL..., YouTube Music's RDCLAK...) are kept, and so is a link to a list itself (no video in it).
+        const tube = /(^|\.)(youtu\.be|youtube\.com)$/.test(u.hostname), list = u.searchParams.get('list') || '';
+        const video = u.hostname.endsWith('youtu.be') || u.searchParams.has('v');
+        const mix = tube && video && /^RD(?!CLAK)/.test(list);
         for (const k of [...u.searchParams.keys()])
-          if (P.test(k) || (yt && k === 'si') || (/youtube/.test(u.hostname) && k === 'feature')) { u.searchParams.delete(k); hit = true; }
+          if (P.test(k) || (yt && k === 'si') || (tube && /^(feature|start_radio|pp|ab_channel)$/.test(k)) || (mix && /^(list|index|rv)$/.test(k))) { u.searchParams.delete(k); hit = true; }
         return hit ? u.toString() + tail : raw;
       } catch { return raw; }
     };

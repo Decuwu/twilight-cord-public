@@ -1,4 +1,4 @@
-# Twilight-Cord: current features (1.26.1)
+# Twilight-Cord: current features (1.27.0)
 A lightweight client mod for Discord Stable and PTB on Windows.
 Download: https://github.com/Decuwu/twilight-cord-public/releases/latest
 
@@ -13,10 +13,10 @@ Download: https://github.com/Decuwu/twilight-cord-public/releases/latest
 - **Top ^**: jump to the first message of a chat.
 
 ## People and servers
-- **PlatformIndicators**: desktop, phone and web icons next to names.
+- **PlatformIndicators**: desktop, phone and web icons next to names, with an optional last seen device for offline people.
 - **StaffTags** and **RoleDividers**.
 - **MemberCount**: members and online count above the member list.
-- **FriendNotifier**: friend removals and changes, and watched friends coming online.
+- **FriendNotifier**: alerts for any friend (removed you, came online, name / avatar / status), set per friend or for everyone, with ignore.
 - **EmojiStealer**: save emojis and stickers or add them to your server.
 - **Quick mute** and **mark everything as read**.
 
@@ -31,6 +31,7 @@ Download: https://github.com/Decuwu/twilight-cord-public/releases/latest
 - Menu styles, and **Make it your own** to rename it and swap the logo.
 - **NoTrack** and **ClearURLs**: block analytics, strip tracking from links.
 - **ImageZoom** and **ViewIcons**.
+- **YouTubeAdblock**: no ads on YouTube videos played inside Discord.
 
 ## The mod itself
 - Menu (Ctrl+T on new installs) with plugin search and sorting.

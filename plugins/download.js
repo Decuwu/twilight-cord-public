@@ -119,9 +119,15 @@ Twilight.definePlugin({
       if (T.opt('Download', 'clip', true)) clipped = !!(await T.cmd({ type: 'dl', op: 'clip', paths: j.files.slice(0, 10).map(f => f.path) }, 25000).catch(() => null))?.ok;
       const here = T.findStore('SelectedChannelStore')?.getChannelId?.();
       if (here !== channelId) T.notify('Download', 'You switched chats, so it went into this one', 3500, 'info');
-      if (!this.attach(files)) { this.pill(clipped ? 'Open a chat to attach it. It is on your clipboard' : 'Open a chat first', 100, 'error'); return; }
-      const mb = files.reduce((n, f) => n + f.size, 0) / 1e6, note = j.files.map(f => f.note).filter(Boolean)[0];
-      this.pill(`${files.length > 1 ? files.length + ' files' : (j.site || 'Video')} ready · ${mb.toFixed(1)} MB${note ? ' · ' + note : ''}${clipped ? ' · on clipboard' : ''}. Press Enter to send`, 100, 'done');
+      // Discord takes 10 files per message, counting any already in the box.
+      const held = T.findStore('UploadAttachmentStore')?.getUploadCount?.(here, 0) || 0, put = files.slice(0, Math.max(0, 10 - held));
+      if (!put.length) { this.pill('Your message already has 10 files, so nothing was added' + (clipped ? '. It is on your clipboard' : ''), 100, 'error'); return; }
+      if (!this.attach(put)) { this.pill(clipped ? 'Open a chat to attach it. It is on your clipboard' : 'Open a chat first', 100, 'error'); return; }
+      const left = [put.length < files.length ? `Only ${put.length} of ${files.length} files fitted: a message holds 10.` : '',
+        j.more === 'yes' ? 'The post has more than 10 items: only the first 10 were downloaded.' : j.more === 'maybe' ? 'Downloads stop at 10 items, so this post may have more.' : ''].filter(Boolean).join(' ');
+      if (left) T.notify('Download', left, 8000, 'warn');
+      const mb = put.reduce((n, f) => n + f.size, 0) / 1e6, note = j.files.map(f => f.note).filter(Boolean)[0];
+      this.pill(`${put.length > 1 ? put.length + ' files' : (j.site || 'Video')} ready · ${mb.toFixed(1)} MB${note ? ' · ' + note : ''}${clipped ? ' · on clipboard' : ''}. Press Enter to send`, 100, 'done');
       this.last = { url, files: j.files.map(f => ({ name: f.name, size: f.size, mime: f.mime, note: f.note })), at: Date.now() };
     } catch (e) {
       if (!this.cancelled) this.pill(String(e.message || e).slice(0, 160), 100, 'error');

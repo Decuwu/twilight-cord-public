@@ -203,6 +203,27 @@ ${splashCfg().log ? `#splash{padding-bottom:66px!important}
     eApp.on('browser-window-created', (_, w) => w.webContents.once('dom-ready', () => styleSplash(w)));
   } catch (e) { note('splash style failed: ' + (e && e.message || e)); }
 
+  // ---- YouTube embed adblock (1.27.0). plugins/youtubeAdblock.js is the menu switch; the switch is read each time a video
+  // frame loads, so changing it applies to the next video. Only YouTube /embed/ frames are touched (Watch Together included).
+  const YT_EMBED = /^https:\/\/www\.youtube(?:-nocookie)?\.com\/embed\//;
+  const ytAdblockOn = () => {
+    const cfg = config(), off = json('settings.json').off;
+    if (cfg.safeMode || process.argv.includes('--twilight-safe') || fs.existsSync(path.join(__dirname, 'safe.flag'))) return false;
+    return !(cfg.disabled || []).includes('youtubeAdblock') && !(Array.isArray(off) && off.includes('YouTubeAdblock'));
+  };
+  let ytNotes = 0; // a few log lines per run are enough to see that it works (no video addresses are logged)
+  const ytFilter = frame => {
+    try {
+      const target = [frame, frame.parent].find(f => f && YT_EMBED.test(f.url));
+      if (!target || !ytAdblockOn()) return;
+      const code = read('assets/youtube-filter.js'); if (!code) return;
+      target.executeJavaScript(code).then(n => { if (typeof n === 'number' && ytNotes++ < 10) note(`youtube adblock ${CHANNEL}: removed ${n} ad fields from a video`); }).catch(() => {}); // the frame can close first
+    } catch {} // frame already gone
+  };
+  try {
+    require('electron').app.on('web-contents-created', (_, wc) => wc.on('frame-created', (_, d) => { const f = d && d.frame; if (f) f.on('dom-ready', () => ytFilter(f)); }));
+  } catch (e) { note('youtube adblock failed to start: ' + (e && e.message || e)); }
+
   // ---- windows: the first big window is the main one; every window made after it (video / chat pop-outs and the like) is a pop-out.
   // Pop-outs can be hidden from screen capture (config.json "hidePopouts", default true; menu: Tools > Housekeeping).
   // (Window glass, the see-through window and the custom snapper were removed in 1.12.0: the main window is Discord's normal window.)
@@ -457,6 +478,15 @@ ${splashCfg().log ? `#splash{padding-bottom:66px!important}
     return isDev(b) && !isDev(a); // a release beats the local dev builds of the same number (1.19.0 > 1.19.0.d3)
   };
   let comingCache = null, fbCache = null;
+  // git's fingerprint of a file's content, as GitHub lists it
+  const blobSha = buf => require('crypto').createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
+  // Is the installed copy already this file? Also true when it only differs in Windows line endings (installs made by the exe).
+  const sameAs = (f, sha) => {
+    try {
+      const b = fs.readFileSync(path.join(__dirname, f));
+      return blobSha(b) === sha || blobSha(Buffer.from(b.toString('latin1').replace(/\r\n/g, '\n'), 'latin1')) === sha;
+    } catch { return false; }
+  };
   const get = (url, token) => new Promise((resolve, reject) => {
     const req = https.get(url, {
       headers: { 'User-Agent': 'twilight-cord', Accept: 'application/vnd.github.raw+json', ...(token && { Authorization: `Bearer ${token}` }) },
@@ -488,11 +518,20 @@ ${splashCfg().log ? `#splash{padding-bottom:66px!important}
     try {
       const files = (remote.files || []).filter(f => SAFE.test(f)).slice(0, 80);
       if (!files.includes('core.js') || !files.includes('twilight.js')) throw new Error('manifest incomplete');
-      const data = await Promise.all(files.map(async f => [f, await get(url(f), token)]));
+      // One request lists every file's fingerprint, so only new or changed files are downloaded. GitHub allows 60 requests an hour
+      // without a token, and fetching all of them used most of that. If the list can't be had, everything is fetched, as before.
+      let shas = new Map();
+      try {
+        const t = JSON.parse(await get(`https://api.github.com/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`, token));
+        shas = new Map(t.tree.filter(x => x.type === 'blob').map(x => [x.path, x.sha]));
+      } catch {}
+      const changed = files.filter(f => !(shas.has(f) && sameAs(f, shas.get(f))));
+      const data = await Promise.all(changed.map(async f => [f, await get(url(f), token)]));
       // Check everything BEFORE touching the installed files: not empty, not huge, and every .js file must at least parse.
       const vm = require('vm');
       for (const [f, buf] of data) {
         if (!buf.length || buf.length > 3e6) throw new Error('bad file ' + f);
+        if (shas.has(f) && blobSha(buf) !== shas.get(f)) throw new Error('damaged or just changed, trying again next start: ' + f);
         if (f.endsWith('.js')) { try { new vm.Script(buf.toString('utf8'), { filename: f }); } catch (e) { throw new Error('syntax error in ' + f); } }
       }
       // Write each file next to its place first, then swap them all in one go, so a crash half way never leaves a mix of old and new.

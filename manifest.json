@@ -1,5 +1,5 @@
 {
-  "version": "1.26.1",
+  "version": "1.27.0",
   "files": [
     "core.js",
     "debug.js",
@@ -43,6 +43,8 @@
     "CHANGELOG.md",
     "feedback.json",
     "downloader.js",
+    "plugins/youtubeAdblock.js",
+    "assets/youtube-filter.js",
     "plugins/download.js"
   ]
 }

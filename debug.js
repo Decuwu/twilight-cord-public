@@ -911,21 +911,18 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
   });
   // Puts a changed name / logo / accent everywhere it shows, without a restart.
   const applyBrand = () => {
-    document.querySelectorAll('[data-tw-set],[data-tw-dm],[data-tw-fr]').forEach(n => n.remove()); // redrawn by the page watcher with the new name
-    keepObs?.o.disconnect(); keepObs = null;
+    document.querySelectorAll('[data-tw-set]').forEach(n => n.remove()); // redrawn by the page watcher with the new name
     if (POP.box) { const hd = POP.box.querySelector('.twp-hd'), b = hd?.querySelector(':scope > b'), b0 = T.brand(); if (b) b.textContent = b0.name;
       const at = hd?.querySelector(':scope > .twp-at, :scope > .twp-logo'); if (at) at.replaceWith(b0.logo ? h('img', { className: 'twp-logo', src: b0.logo, draggable: false }) : h('span', { className: 'twp-at', textContent: '@' })); }
-    popup.sync(); window.dispatchEvent(new CustomEvent('tw-brand')); injectSettings(); injectLists(); render();
+    popup.sync(); window.dispatchEvent(new CustomEvent('tw-brand')); injectSettings(); render();
   };
   T.applyBrand = applyBrand;
-  // Generated profile picture for Twilight (shown in the friends list, DM list and quick chat).
+  // Generated profile picture for Twilight (shown in the chat).
   const MOON_PFP = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1e5aa8"/><stop offset="1" stop-color="#0a1428"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><path d="M42 12a21 21 0 1 0 10 33A17 17 0 0 1 42 12z" fill="#dff4ff"/><circle cx="46" cy="40" r="2" fill="#b9ecff"/><circle cx="50" cy="26" r="1.4" fill="#b9ecff"/></svg>');
   Object.defineProperty(T, 'pfp', { configurable: true, get: () => T.brand().logo || MOON_PFP });
 
-  // Twilight's entries copy Discord's own rows (class names read from the live client): a section at the bottom of User Settings,
-  // a pinned row at the top of the DM list, and a row at the top of the friends list.
+  // Twilight's entry copies Discord's own rows (class names read from the live client): a section at the bottom of User Settings.
   const MOON = 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z';
-  const asst = () => T.plugins.get('Assistant');
   const injectSettings = () => {
     const list = document.querySelector('ul[class*="sublist"][role="list"]'); if (!list || list.querySelector('[data-tw-set]')) return;
     const secs = [...list.children].filter(k => /section_/.test(k.className)); const base = secs[secs.length - 1]; if (!base) return;
@@ -944,70 +941,9 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
     base.after(sec);
   };
 
-  const blank = (n, label) => { n.removeAttribute('data-list-item-id'); n.removeAttribute('aria-posinset'); n.removeAttribute('id'); n.querySelectorAll('[data-list-item-id]').forEach(x => x.removeAttribute('data-list-item-id')); n.querySelectorAll('[aria-label]').forEach(x => x.setAttribute('aria-label', label)); n.querySelectorAll('[id]').forEach(x => x.removeAttribute('id')); };
-  // Twilight's own presence: active (green) or idle (moon) while Claude is out of usage. Nothing is copied from the row we cloned.
-  // What Twilight is working on (status.json, read from the main process at most once a minute while the rows are being painted; no timer).
-  let proj = null, projAt = 0;
-  const projText = () => proj ? 'Working on ' + proj : '';
-  const projRefresh = () => { if (Date.now() - projAt < 60000) return; projAt = Date.now(); T.cmd({ type: 'project' }, 3000).then(r => { const p = r?.project || null; if (p !== proj) { proj = p; T.debug_paintAsst?.(); } }).catch(() => {}); };
-  // 1.25.0: instead of a live status, Twilight's line rotates every 15 minutes through things from the projects you work on together.
-  let ROTATE = ['Your assistant'];
-  const slot = () => Math.floor(Date.now() / 900000) % ROTATE.length;
-  const rotText = () => ROTATE[slot()];
-  const stateSig = () => (T.limited() ? 'idle' : 'on') + ':' + slot();
-  const asstText = () => { if (!T.limited()) return rotText(); const u = T.ls.get('asstLimit', null)?.until; return 'Out of usage' + (u ? ' · back about ' + new Date(u).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''); };
-  const paint = (n, sub) => {
-    const idle = T.limited(); n.dataset.twState = stateSig();
-    n.querySelectorAll('img').forEach(i => { i.src = T.pfp; i.removeAttribute('srcset'); i.style.borderRadius = '50%'; i.style.objectFit = 'cover'; }); // round like every other avatar
-    n.querySelectorAll('svg rect[mask*="status"]').forEach(r => { r.setAttribute('fill', idle ? '#f0b232' : '#23a55a'); r.setAttribute('mask', idle ? 'url(#svg-mask-status-idle)' : 'url(#svg-mask-status-online)'); });
-    const st = n.querySelector('[class*="subText"],[class*="subtext"]'); // the cloned row's game / activity line is replaced
-    if (st) { const d = h('div', { className: 'body-xs/medium_RAOoio', textContent: sub || asstText() }); st.replaceChildren(d); }
-  };
-  const unselect = n => { for (const e of [n, ...n.querySelectorAll('*')]) for (const c of [...e.classList]) if (/selected/i.test(c)) e.classList.remove(c); };
-  T.debug_paintAsst = () => { for (const n of document.querySelectorAll('[data-tw-dm]')) paint(n); for (const n of document.querySelectorAll('[data-tw-fr]')) paint(n, asstText()); };
-  let keepObs;
-  const injectLists = () => {
-    if (T.isOff('Assistant') || !asst()) return; // no Assistant plugin (public build) = no Twilight rows
-    // (1.25.0: the live "Working on" status was replaced by the rotating line above, so status.json is no longer read here)
-    const first = () => [...document.querySelectorAll('nav[class*="privateChannels"] a[data-list-item-id^="private-channels"][href^="/channels/@me/"]')].map(a => a.closest('li')).find(l => l && !l.dataset.twDm);
-    const dm = first();
-    let n = document.querySelector('[data-tw-dm]');
-    if (dm && !n) {
-      n = dm.cloneNode(true); n.dataset.twDm = '1'; blank(n, T.brand().name + ', pinned assistant'); unselect(n); paint(n);
-      const a = n.querySelector('a'); if (a) { a.removeAttribute('href'); a.setAttribute('role', 'button'); }
-      const box = n.querySelector('[class*="overflowTooltip"]') || n.querySelector('[class*="name_"]');
-      if (box) box.replaceChildren(h('span', { textContent: T.brand().name }), h('span', { textContent: 'PINNED', style: 'margin-left:6px;padding:1px 4px;border-radius:3px;background:#5865f2;color:#fff;font:800 9px sans-serif;letter-spacing:.06em;vertical-align:middle' }));
-      n.querySelectorAll('[class*="iconsContainer"]').forEach(x => x.remove());
-      n.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); asst()?.quick(); }, true);
-      dm.before(n);
-    }
-    if (n && n.isConnected) {
-      if (n.dataset.twState !== stateSig()) paint(n);
-      // Stays the first DM: put it back right away if Discord's list shuffles (one watcher on the list only, no timer).
-      const ul = n.parentElement;
-      if (ul && keepObs?.ul !== ul) {
-        keepObs?.o.disconnect();
-        const fix = () => { const f = first(); if (n.isConnected && f && n.nextElementSibling !== f && n.parentElement === ul) f.before(n); };
-        const o = new MutationObserver(fix); o.observe(ul, { childList: true }); keepObs = { o, ul };
-      }
-      const f = first(); if (f && n.nextElementSibling !== f) f.before(n);
-    }
-    const row = document.querySelector('[class*="peopleList"] [class*="peopleListItem"]');
-    if (row && !document.querySelector('[data-tw-fr]')) {
-      const f = row.cloneNode(true); f.dataset.twFr = '1'; blank(f, T.brand().name); unselect(f); f.style.opacity = '1';
-      f.querySelector('[class*="username"]')?.replaceChildren(T.brand().name); f.querySelectorAll('[class*="chipletContainer"]').forEach(x => x.remove());
-      const d = f.querySelector('[class*="discriminator"]'); if (d) d.textContent = T.brand().name.toLowerCase().replace(/\s+/g, '');
-      f.querySelectorAll('[class*="actions"],[class*="actionButtons"]').forEach(x => x.remove());
-      paint(f, asstText());
-      f.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); asst()?.quick(); }, true);
-      row.before(f);
-    } else { const f = document.querySelector('[data-tw-fr]'); if (f && f.dataset.twState !== stateSig()) paint(f, asstText()); }
-  };
-
   T.debug = {
     applyMenuStyle,
     keyName: spec => keyName(spec),
-    paintAsst: () => T.debug_paintAsst(),
     key: 'ctrl+t',
     version: '?',
     toggle,
@@ -1032,8 +968,8 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
         // Discord's own Ctrl+R can be switched off in some builds: reload the page (and Twilight) ourselves.
         else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === 'KeyR') { e.preventDefault(); e.stopPropagation(); location.reload(); }
       }, true);
-      // Twilight's rows (settings sidebar, DM list, friends list) are put back after Discord redraws: through core's one shared page watcher.
-      T._domWatch(() => { injectSettings(); injectLists(); }, 500);
+      // Twilight's settings sidebar section is put back after Discord redraws: through core's one shared page watcher.
+      T._domWatch(injectSettings, 500);
     },
   };
 })();

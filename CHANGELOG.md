@@ -1,5 +1,19 @@
 # Twilight-Cord changelog
 
+## 1.27.0
+**New**
+- **Last seen device** (off by default): PlatformIndicators can show a faded icon for offline people, with the device they were last seen on and when. It is saved only on your PC.
+- **No ads on YouTube videos in Discord**: videos you play in chat or Watch Together skip YouTube's ads (only for you). A video may take a few seconds longer to start. Switch it off with **YouTubeAdblock** in the menu.
+- **Friend alerts cover every friend**: icon switches for each person, a row at the top to turn an alert on or off for everyone without losing your own choices, and an Ignore button.
+**Changed**
+- **/download** handles more picture posts, such as Instagram carousels, X, and Reddit galleries.
+- **/download** tells you when a post has more than 10 items, and only adds as many files as your message has room for.
+- Platform icons now appear together with the name instead of a moment later, and no longer search the page for names.
+- Updates download only the files that changed, so they no longer run into GitHub's hourly limit.
+**Fixed**
+- **/download** refuses links that lead to your PC or home network, including through redirects of files it fetches itself.
+- YouTube links you send also lose the Mix leftovers (`list=RD…`, `start_radio`, `index`) and `pp`. Links to real playlists keep them.
+
 ## 1.26.1
 **Fixed**
 - /download now works after an automatic update (the updater was leaving out one of its files). Twilight fetches it by itself; Discord may restart once more.

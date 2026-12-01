@@ -183,7 +183,8 @@ Twilight.definePlugin({
       b.className = react.className + ' tw-trbtn'; b.setAttribute('role', 'button'); b.setAttribute('aria-label', 'Translate'); b.title = 'Translate'; b.tabIndex = 0; b.innerHTML = ICON;
       b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); run(li, b); }, true);
       const wrap = document.createElement('span'); wrap.className = 'tw-trwrap'; wrap.append(b);
-      bar.insertBefore(wrap, slot); placeLog(true);
+      const sum = bar.querySelector('.tw-sumwrap'); // Summarise (dev build) keeps the spot next to the smiley, whichever button arrives first
+      bar.insertBefore(wrap, sum && sum.nextSibling === slot ? sum : slot); placeLog(true);
       if (li.querySelector('.tw-tr')) b.classList.add('on');
     });
     // Placement is only logged when it changes (works -> broken after a Discord update, or fixed again), never shown in the menu.
