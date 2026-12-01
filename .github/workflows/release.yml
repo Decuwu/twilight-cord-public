@@ -23,9 +23,16 @@ jobs:
         run: |
           V=$(node -p "require('./manifest.json').version")
           awk -v v="$V" '$0=="## " v {f=1; next} /^## /{if(f)exit} f' CHANGELOG.md > notes.md
-          printf '\n**Install:** download `twilight-cord-launcher.exe` below, close Discord, run it. Windows may warn because the exe is unsigned (More info, then Run anyway).\n' >> notes.md
+          # An entry marked <!-- auto-update --> (a fix that reaches everyone through the auto updater) says so instead of the download line.
+          if grep -q '<!-- auto-update -->' notes.md; then
+            grep -v '<!-- auto-update -->' notes.md > notes.tmp && mv notes.tmp notes.md
+            printf '\n**Available on the auto updater:** Twilight updates itself the next time Discord starts. New installs can still use `twilight-cord-launcher.exe` below.\n' >> notes.md
+          else
+            printf '\n**Install:** download `twilight-cord-launcher.exe` below, close Discord, run it. Windows may warn because the exe is unsigned (More info, then Run anyway).\n' >> notes.md
+          fi
           if gh release view "v$V" >/dev/null 2>&1; then
             gh release upload "v$V" dist/twilight-cord-launcher.exe --clobber
+            gh release edit "v$V" --notes-file notes.md
           else
             gh release create "v$V" dist/twilight-cord-launcher.exe --target "$GITHUB_SHA" --title "Twilight-Cord $V" --notes-file notes.md
           fi
