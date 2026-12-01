@@ -18,6 +18,8 @@ Twilight.definePlugin({
   liar(a) {
     let real; try { const u = new URL(a.href); if (!/^https?:$/.test(u.protocol)) return null; real = u.hostname.toLowerCase().replace(/^www\./, ''); } catch { return null; }
     const shown = this.hostOf(a.textContent); if (!shown || shown === real) return null;
+    // a file name shown for a file on Discord's own CDN ("setup.zip": .zip, .mov, .sh… are also web address endings) is not a site name
+    if (/^(?:cdn\.discordapp\.com|media\.discordapp\.net)$/.test(real)) { let f = ''; try { f = decodeURIComponent(new URL(a.href).pathname.split('/').pop()).toLowerCase(); } catch {} if (f && f === String(a.textContent).trim().toLowerCase()) return null; }
     if (real.endsWith('.' + shown) || shown.endsWith('.' + real)) return null; // same site, other subdomain (cdn.discordapp.com vs discordapp.com)
     return { shown, real, href: a.href };
   },

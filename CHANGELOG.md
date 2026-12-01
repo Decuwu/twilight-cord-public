@@ -1,5 +1,9 @@
 # Twilight-Cord changelog
 
+## 1.27.1
+**Fixed**
+- **LinkCheck** no longer calls a file name a suspicious link. A message showing `something.zip` for a file on Discord's own file server was folded because `.zip` (and `.mov`, `.sh` and others) are also web address endings. Links that show a different website than they go to are still caught.
+
 ## 1.27.0
 **New**
 - **Last seen device** (off by default): PlatformIndicators can show a faded icon for offline people, with the device they were last seen on and when. It is saved only on your PC.
