@@ -47,8 +47,11 @@ async function hook(url, body, id) {
     if (!await gh(`releases/tags/v${v}`)) return console.log(`no release for ${v} yet`);
     const log = fs.readFileSync('CHANGELOG.md', 'utf8').replace(/\r/g, '');
     const section = log.split(/^(?=## )/m).find(b => b.startsWith(`## ${v}\n`)); if (!section) throw new Error(`CHANGELOG.md has no section for ${v}`);
-    const link = `${RELEASES}/tag/v${v}`, tail = `\n\n**[Download ${v}](${link})**`;
+    const link = `${RELEASES}/tag/v${v}`;
     let text = clean(section.slice(section.indexOf('\n') + 1));
+    // a section that carries <!-- auto-update --> is a small fix that reaches everyone through the auto updater: no download line
+    const auto = /<!-- auto-update -->/.test(text); text = text.replace(/<!-- auto-update -->\s*/g, '').trim();
+    const tail = auto ? `\n\n**Available on the auto updater.** Twilight updates itself the next time Discord starts, so there is nothing to download. [Release notes](${link})` : `\n\n**[Download ${v}](${link})**`;
     if (!text.split('\n').some(l => l && !/^\*\*[^*]+\*\*$/.test(l.trim()))) text = 'Small fixes.'; // only headings left
     await hook(url, embed(`Twilight-Cord ${v}`, fit(text + tail, tail), link));
     s.data.patchVersion = v;

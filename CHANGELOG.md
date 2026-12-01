@@ -1,6 +1,7 @@
 # Twilight-Cord changelog
 
 ## 1.27.1
+<!-- auto-update -->
 **Fixed**
 - **LinkCheck** no longer calls a file name a suspicious link. A message showing `something.zip` for a file on Discord's own file server was folded because `.zip` (and `.mov`, `.sh` and others) are also web address endings. Links that show a different website than they go to are still caught.
 
