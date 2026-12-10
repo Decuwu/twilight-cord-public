@@ -529,7 +529,7 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
       action('Back', () => { fb.open = false; render(); })];
   };
   const checkWhatsNew = () => {
-    if (wn.checked || !T.debug.version || T.debug.version === '?') return; wn.checked = true;
+    if (wn.checked || pin || !T.debug.version || T.debug.version === '?') return; wn.checked = true;
     const seen = T.ls.get('clSeen', null);
     if (!seen) return T.ls.set('clSeen', T.debug.version); // first run: nothing to catch up on
     if (vnewer(T.debug.version, seen)) showWhatsNew(seen, true);
@@ -949,7 +949,7 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
     refresh: () => popup.isOpen() && POP.view === 'Menu' && render(),
     page: () => (searchMode ? 'Search' : pin || nav.tab),
     // Open the menu on a page: a header tab ('Quests', 'Friends') or a sidebar group and page ('Discord', 'Servers').
-    go(where, sub) { setSearch(false); if (PINS[where]) { closeWhatsNew(); popup.open('Menu'); pin = where; } else { goto(where, sub); popup.open('Menu'); } popup.show('Menu'); }, // which menu page is showing (a plugin can skip redraws while it is not on screen)
+    go(where, sub) { setSearch(false); if (PINS[where]) { closeWhatsNew(); fb.open = false; pin = where; popup.open('Menu'); } else { goto(where, sub); popup.open('Menu'); } popup.show('Menu'); }, // which menu page is showing (a plugin can skip redraws while it is not on screen)
     init(opts = {}) {
       // Default menu key: Ctrl+T for new installs; installs from before 1.16.0 keep the Ctrl+F they had. Decided once and remembered.
       let def = T.ls.get('menuKeyDefault'); if (!def) { def = T.ls.fresh() ? 'ctrl+t' : 'ctrl+f'; T.ls.set('menuKeyDefault', def); }

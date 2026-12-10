@@ -1,5 +1,11 @@
 # Twilight-Cord changelog
 
+## 1.27.3
+<!-- auto-update -->
+**Changed**
+- **Quest counter:** clicking it opens the Quests tab in the Twilight menu, at the quests running now, instead of Discord's Quests page.
+- **Quests tab:** the bars, times and log update every second again, and rows no longer jump when a quest has no picture.
+
 ## 1.27.2
 <!-- auto-update -->
 **Fixed**

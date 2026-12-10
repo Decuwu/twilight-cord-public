@@ -33,9 +33,10 @@ Twilight.definePlugin({
   // screen. Progress and log lines are updated in place (paint / paintLog), so the list never flickers or reloads its pictures.
   refresh() { clearTimeout(this._rf); this._rf = setTimeout(() => { this.paintCounter(); if (Twilight.debug?.page?.() === 'Quests') Twilight.debug.refresh(); }, 400); },
   paintLog() {
-    const box = document.querySelector('[data-twq-log]'); if (!box) return;
+    const box = this.menuDoc().querySelector('[data-twq-log]'); if (!box) return;
     const { ui } = Twilight; box.replaceChildren(...this.state.log.slice(-12).reverse().map(l => ui.info('', l)));
   },
+  menuDoc() { return this.doingEl?.ownerDocument || document; }, // the menu is drawn in its own frame
   // Progress of one running quest: {name, type, target, done (seconds at time `at`)}. The tab moves the bar on by real time between updates.
   // percent and time left for a running quest, moved on by real time since the last update from Discord
   runInfo(c) {
@@ -44,7 +45,7 @@ Twilight.definePlugin({
   },
   // once a second: change only the bar and the time, never rebuild the list (rebuilding made it flicker and reload the pictures)
   paint() {
-    for (const el of document.querySelectorAll('[data-twq]')) {
+    for (const el of this.menuDoc().querySelectorAll('[data-twq]')) {
       const c = this.state.cur[el.dataset.twq]; if (!c) continue;
       const i = this.runInfo(c), f = el.querySelector('.twq-fill'), t = el.querySelector('.twq-right');
       if (f) f.style.width = i.pct + '%'; if (t && t.textContent !== i.text) t.textContent = i.text;
@@ -163,8 +164,8 @@ Twilight.definePlugin({
   },
   // Picture of a quest (Discord keeps them at cdn.discordapp.com/quests/<quest id>/<file>).
   art(q) {
-    const a = q.config?.assets || {}, f = a.gameTile || a.gameTileLight || a.questBarHero || a.hero || a.logotype || a.heroVideo;
-    return !f || /\.(mp4|webm)$/i.test(f) ? null : /^https?:/.test(f) ? f : f.startsWith('quests/') ? 'https://cdn.discordapp.com/' + f : `https://cdn.discordapp.com/quests/${q.id}/${f}`;
+    const a = q.config?.assets || {}, f = [a.gameTile, a.gameTileLight, a.questBarHero, a.hero, a.logotype].find(x => /\.(png|jpe?g|webp|gif)(\?|$)/i.test(x || ''));
+    return !f ? null : /^https?:/.test(f) ? f : f.startsWith('quests/') ? 'https://cdn.discordapp.com/' + f : `https://cdn.discordapp.com/quests/${q.id}/${f}`;
   },
   nameOf(q) { return q.config?.messages?.questName || q.config?.application?.name || String(q.id); },
   // Rewards. Orbs are claimed for you; codes, in-game items and anything else only notify you (you pick those up in Discord's Quests page).
@@ -456,6 +457,7 @@ Twilight.definePlugin({
         h('span', { style: 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', textContent: `${p.nameOf(q)} · ${p.rewardText(q)}` }),
         h('button', { textContent: s.claiming === q.id ? 'Waiting for Discord…' : 'Claim', disabled: !!s.claiming, style: 'flex:none;padding:4px 12px;border:0;border-radius:4px;background:var(--brand-500,#5865f2);color:#fff;cursor:pointer;font:inherit' + (s.claiming ? ';opacity:.6;cursor:default' : ''),
           onclick: e => { e.stopPropagation(); p.claim(q.id); } }));
+      const doing = p.doingEl = ui.sec(`Doing now (${running.length})`); // the top-bar counter scrolls here
       return [
         h('div', { className: 'twd-out', style: 'color:#ffd37a', textContent: '⚠ Faking quest progress is against Discord’s rules and can get your account banned. It runs 2 video quests and 1 game quest at a time, the safest setting.' }),
         ui.sec('Quest completer'), ui.info('Status', s.running ? `running ${running.length}, ${plan.length} in the queue` : p.otherHolder ? `running in Discord ${String(p.otherHolder).toUpperCase()} (only one Discord runs quests)` : 'idle'),
@@ -464,7 +466,7 @@ Twilight.definePlugin({
           s.claimAllRun ? ui.info('Claim all', 'running (close a claim window to stop)')
             : ui.action(`Claim all (${unclaimed.length})`, () => { p.claimAll(); T.debug.refresh(); }, null, 'One at a time: the next claim window opens after the last one is done. Closing a window stops it'),
           ...unclaimed.map(claimRow)] : []),
-        ui.sec(`Doing now (${running.length})`),
+        doing,
         ...(running.length ? Object.entries(s.cur).map(([id, c]) => { const i = p.runInfo(c); return item(c.name, c.type, i.pct, i.text, 'var(--tw-accent,#6cc8ff)', c.art, id); }) : [ui.info('', s.running ? 'starting…' : 'nothing running')]),
         // The queue: what starts next, when (estimate) and how long it takes. Games take long, so their lane matters most.
         ui.sec(`Up next (${plan.length})`),
@@ -531,6 +533,15 @@ Twilight.definePlugin({
     try { const { home } = this.disc(); if (home) return home({ fromContent: 11 }); } catch {}
     Twilight.go('/quest-home');
   },
+  // The top-bar counter: Twilight's own Quests tab, scrolled to what is running now (Discord's Quests page if the menu is not there).
+  openRunning() {
+    const menu = Twilight.debug; if (!menu?.go) return this.openQuestHome();
+    menu.go('Quests');
+    const el = this.doingEl; if (!el?.isConnected) return;
+    const view = el.ownerDocument.defaultView, scrolls = n => n.scrollHeight > n.clientHeight && /auto|scroll/.test(view.getComputedStyle(n).overflowY);
+    let box = el.parentElement; while (box && !scrolls(box)) box = box.parentElement;
+    if (box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 8; // only the menu scrolls, never Discord behind it
+  },
   // Every quest Discord offers you that is not finished and not expired; quests Twilight cannot do itself (achievement, console) only
   // when the "Leave do these yourself out" option is off.
   available() { const hide = Twilight.opt('QuestCompleter', 'hideManual', false); return this.quests().filter(q => !this.done(q) && !this.expired(q) && (!hide || this.taskOf(q))).length; },
@@ -542,7 +553,7 @@ Twilight.definePlugin({
     if (!toClaim && !running && !avail && !this.otherHolder) return el?.remove();
     if (!el) {
       el = document.createElement('div'); el.className = 'twq-count';
-      el.onclick = () => this.openQuestHome();
+      el.onclick = () => this.openRunning();
     }
     const key = [toClaim, running, avail, this.otherHolder || ''].join('|');
     if (el.dataset.k !== key) {
@@ -558,7 +569,7 @@ Twilight.definePlugin({
       el.append(q);
       el.title = this.otherHolder ? `Quests are being done in your other Discord (${this.otherHolder}); only one runs them at a time`
         : `${running} quest${running === 1 ? '' : 's'} running · ${avail} available (not finished yet)`;
-      el.title += ' · click to open Quests';
+      el.title += ' · click to see them in Twilight';
     }
     if (tr.lastElementChild !== el) tr.append(el); // after Discord's back / forward arrows
   },
