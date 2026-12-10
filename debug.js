@@ -159,7 +159,7 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
       const recent = T.ls.get('menuRecent', []).filter(([t, k]) => SUBS[t]?.includes(k) && !(t === 'Home')).slice(0, 6);
       return [
         h('div', { className: 'twd-hero' }, h('b', {}, ...(T.brand().logo ? [h('img', { src: T.brand().logo, style: 'width:22px;height:22px;border-radius:50%;object-fit:cover;vertical-align:-4px;margin-right:8px' })] : []), T.brand().name), h('span', { textContent: `v${T.debug.version || '?'} · ${on} plugins on${T.lite() ? ' · lightweight mode' : ''}${T.debug.safe ? ' · SAFE MODE' : ''}` })),
-        action("What's new", () => showWhatsNew(null, false), null, 'The changes in the last few Twilight updates'),
+        ...whatsNewNodes(),
         ...comingNodes(),
         ...(recent.length ? [sec('Jump back in'), h('div', { className: 'twd-chips' }, ...recent.map(([t, k]) => h('div', { className: 'twd-chip', textContent: k, onclick: () => { goto(t, k); body.scrollTop = 0; render(); } })))] : []),
         sec('Quick actions'),
@@ -377,7 +377,7 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
   if (!SUBS[nav.tab]) nav.tab = 'Home'; // 1.20: Global became Discord / Settings, General became Home
   for (const t of Object.keys(SUBS)) if (nav[t] && !SUBS[t].includes(nav[t])) delete nav[t];
   const goto = (t, s) => {
-    if (wn.show) { if (wn.show.fromUpdate) T.ls.set('clSeen', T.debug.version); wn.show = null; }
+    if (t !== 'Home') closeWhatsNew();
     pin = null; fb.open = false; nav.tab = t; if (s) nav[t] = s; T.ls.set('menuNav', nav);
     const k = s || nav[t]; if (t !== 'Home' && k) T.ls.set('menuRecent', [[t, k], ...T.ls.get('menuRecent', []).filter(([a, b]) => a !== t || b !== k)].slice(0, 8)); // Home > Jump back in
   };
@@ -469,11 +469,14 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
     }
     return card;
   };
+  // 1.27.2: a fold-down on Home (like Coming soon), no longer a view that takes over the window. Pressing it folds it away, and so
+  // does going anywhere else. Not remembered between visits; after an update it starts open once.
   const showWhatsNew = async (from, fromUpdate) => {
     const r = await T.cmd(from ? { type: 'changelog', from, to: T.debug.version } : { type: 'changelog', count: 3 }, 4000);
     if (!r?.entries?.length) { if (!fromUpdate) T.notify("What's new", 'No changelog found next to the mod', 3000, 'warn'); return; }
-    wn.show = { entries: r.entries, fromUpdate, from }; if (body) body.scrollTop = 0; render();
+    wn.show = { entries: r.entries, fromUpdate, from }; setSearch(false); fb.open = false; pin = null; nav.tab = 'Home'; if (body) body.scrollTop = 0; render();
   };
+  const closeWhatsNew = () => { if (!wn.show) return; if (wn.show.fromUpdate) T.ls.set('clSeen', T.debug.version); wn.show = null; };
   // Coming soon (Home, under What's new): what the next update brings, read from COMING_SOON.md on GitHub (see twilight.js).
   // Fetched once per Discord session when Home is first drawn; folded away by default so Home stays short.
   const coming = { r: null, asked: false };
@@ -525,7 +528,6 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
       action(fb.busy ? 'Sending…' : 'Send feedback', send, null, 'Goes straight to the Twilight team on Discord. No account or sign-in needed'),
       action('Back', () => { fb.open = false; render(); })];
   };
-  const seenWhatsNew = () => { T.ls.set('clSeen', T.debug.version); wn.show = null; render(); };
   const checkWhatsNew = () => {
     if (wn.checked || !T.debug.version || T.debug.version === '?') return; wn.checked = true;
     const seen = T.ls.get('clSeen', null);
@@ -533,18 +535,16 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
     if (vnewer(T.debug.version, seen)) showWhatsNew(seen, true);
   };
   const whatsNewNodes = () => {
-    const s = wn.show, n = s.entries.length;
-    return [
-      ...(s.fromUpdate ? [h('div', { className: 'twd-new' }, `Twilight updated to v${T.debug.version}`, h('small', { textContent: `Here is what changed since v${s.from}${n > 1 ? ` (${n} updates)` : ''}.` }))] : [sec("What's new")]),
-      ...s.entries.map(e => clCard(e)),
-      action(s.fromUpdate ? 'Got it' : 'Back to the menu', seenWhatsNew, null, 'The full changelog is on GitHub (click the version at the top of Discord)'),
-    ];
+    const s = wn.show, n = s?.entries.length;
+    return [action("What's new", () => { if (wn.show) { closeWhatsNew(); render(); } else showWhatsNew(null, false); }, null, s ? 'Click to fold away' : 'The changes in the last few Twilight updates: click to see'),
+      ...(s ? [...(s.fromUpdate ? [h('div', { className: 'twd-new' }, `Twilight updated to v${T.debug.version}`, h('small', { textContent: `Here is what changed since v${s.from}${n > 1 ? ` (${n} updates)` : ''}.` }))] : []),
+        ...s.entries.map(e => clCard(e))] : [])];
   };
   const render = () => {
     T.onLog = null; if (!body || !content) return;
     const top = topTabs(); if (!top.includes(nav.tab)) nav.tab = 'Home';
     if (pin && !pinTabs().includes(pin)) pin = null;
-    POP.menuRoot?.classList.toggle('pinned', !!pin && !searchMode && !wn.show && !fb.open);
+    POP.menuRoot?.classList.toggle('pinned', !!pin && !searchMode && !fb.open);
     const keep = body.scrollTop, tab = nav.tab, subs = SUBS[tab], q = query.trim().toLowerCase();
     searchIn.style.display = searchMode ? '' : 'none';
     // Sidebar: each top tab is a small heading with its pages listed under it; plugin pages sit together under "More".
@@ -561,7 +561,6 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
     try {
       let nodes;
       if (fb.open) nodes = feedbackNodes();
-      else if (wn.show) nodes = whatsNewNodes();
       else if (searchMode) nodes = q ? searchNodes(q) : [h('div', { className: 'twd-out', textContent: 'Type to search plugins, options and settings.' })];
       else if (pin === 'Quests') nodes = pluginBlock(PINS.Quests());
       else if (pin === 'Friends') nodes = localPage('Friends');
@@ -695,7 +694,7 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
       const b = POP.box; if (!b) return;
       for (const v of Object.values(POP.views)) { try { v.destroy?.(); } catch {} }
       T.win.remove(b); T.onLog = null; side = body = footer = null; releaseFocus(); b.remove();
-      searchMode = false; query = '';
+      searchMode = false; query = ''; closeWhatsNew();
       Object.assign(POP, { box: null, view: null, views: {}, host: null, prev: null, tabEls: {}, minBtn: null, menuRoot: null });
     },
   };
@@ -780,7 +779,7 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
     searchIn.style.display = searchMode ? '' : 'none';
     body.append(searchIn, content);
     footer = h('div', { className: 'twd-ft' }, h('span', { textContent: `${keyName(T.debug.key)} toggle · Esc back` }),
-      h('span', { className: 'twd-fb', textContent: 'Feedback', title: 'Report a bug or share an idea', onclick: () => { fb.open = true; setSearch(false); if (body) body.scrollTop = 0; render(); } }), h('b', { textContent: 'v' + (T.debug.version || '?') }));
+      h('span', { className: 'twd-fb', textContent: 'Feedback', title: 'Report a bug or share an idea', onclick: () => { closeWhatsNew(); fb.open = true; setSearch(false); if (body) body.scrollTop = 0; render(); } }), h('b', { textContent: 'v' + (T.debug.version || '?') }));
     const root = POP.menuRoot = h('div', { id: 'twd', className: 'twd open' }, h('div', { className: 'twd-main' }, side, body), footer);
     root.style.setProperty('--twd-h', parseInt(POP.box.style.height) + 'px');
     (pane.inline ? pane.body : pane.doc.head).append(h('style', { textContent: CSS + MENU_FIX + MENU_THEME })); pane.body.append(root); applyMenuCss();
@@ -811,7 +810,7 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
       const pinned = !!PINS[n];
       POP.tabEls[n] = h('div', { className: 'twp-t', textContent: n, title: n, onclick: () => {
         fb.open = false;
-        if (n === 'Search') { pin = null; searchMode = true; } else { searchMode = false; if (n === 'Menu' || pinned) { if (wn.show && !wn.show.fromUpdate) wn.show = null; pin = pinned ? n : null; } }
+        if (n === 'Search') { closeWhatsNew(); pin = null; searchMode = true; } else { searchMode = false; if (n !== 'Menu') closeWhatsNew(); if (n === 'Menu' || pinned) { pin = pinned ? n : null; } }
         if (body) body.scrollTop = 0; popup.show(n === 'Search' || pinned ? 'Menu' : n);
       } }); tabs.append(POP.tabEls[n]);
     }
@@ -950,7 +949,7 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
     refresh: () => popup.isOpen() && POP.view === 'Menu' && render(),
     page: () => (searchMode ? 'Search' : pin || nav.tab),
     // Open the menu on a page: a header tab ('Quests', 'Friends') or a sidebar group and page ('Discord', 'Servers').
-    go(where, sub) { setSearch(false); if (PINS[where]) { popup.open('Menu'); pin = where; } else { goto(where, sub); popup.open('Menu'); } popup.show('Menu'); }, // which menu page is showing (a plugin can skip redraws while it is not on screen)
+    go(where, sub) { setSearch(false); if (PINS[where]) { closeWhatsNew(); popup.open('Menu'); pin = where; } else { goto(where, sub); popup.open('Menu'); } popup.show('Menu'); }, // which menu page is showing (a plugin can skip redraws while it is not on screen)
     init(opts = {}) {
       // Default menu key: Ctrl+T for new installs; installs from before 1.16.0 keep the Ctrl+F they had. Decided once and remembered.
       let def = T.ls.get('menuKeyDefault'); if (!def) { def = T.ls.fresh() ? 'ctrl+t' : 'ctrl+f'; T.ls.set('menuKeyDefault', def); }

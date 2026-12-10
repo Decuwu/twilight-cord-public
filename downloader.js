@@ -145,13 +145,13 @@ async function listFiles(dir) {
 
 async function ytdlp(j, dir, cookies) {
   const o = j.opts, yt = /youtu\.?be/.test(j.host);
-  const filters = ['!is_live']; if (o.maxMin > 0) filters.push(`duration<=?${o.maxMin * 60}`);
+  const filters = ['!is_live']; if (o.maxMin > 0 && !o.clip) filters.push(`duration<=?${o.maxMin * 60}`); // a clip is only part of a long video, so its length does not count
   const fmt = o.mode === 'audio' ? ['-f', 'ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', '2']
     : ['-S', `res:${o.maxH},vcodec:h264,acodec:aac,ext:mp4:m4a`, '-f', 'bv*+ba/b', '--merge-output-format', 'mp4'];
   const args = ['--ignore-config', '--encoding', 'utf-8', '--newline', '--no-colors', '--no-mtime', '--restrict-filenames', '--no-part',
     '--js-runtimes', `deno:${exe('deno')}`, ...(yt ? ['--remote-components', 'ejs:github'] : []),
     '--ffmpeg-location', BIN, '-P', dir, '-o', '%(playlist_index|0)03d_%(title).60B.%(ext)s',
-    ...fmt, '--match-filter', filters.join(' & '),
+    ...fmt, ...(o.clip ? ['--download-sections', `*${o.clip.from}-${o.clip.to}`, '--force-keyframes-at-cuts'] : []), '--match-filter', filters.join(' & '),
     yt ? '--no-playlist' : '--yes-playlist', '--playlist-items', '1:10',
     ...(yt ? [] : ['--ignore-no-formats-error', '--ignore-errors']), // a picture slide in a post (Instagram carousels) no longer stops the videos after it
     '--print', 'video:TWITEM|%(playlist_index|0)s|%(vcodec|none)s|%(acodec|none)s|%(playlist_count|0)s|%(thumbnail|)s',
@@ -390,7 +390,8 @@ exports.cmd = async c => {
         const j = { id, url, host: u.host.toLowerCase(), status: 'setup', stage: 'setup', pct: 0, error: '', files: [], log: [], site: '', title: '',
           dir: path.join(TMP, id), abort: new AbortController(),
           opts: { mode: ['video', 'audio', 'gif'].includes(o.mode) ? o.mode : 'video', limitMB: Math.max(1, Math.min(2000, +o.limitMB || 10)), maxH: [360, 480, 720, 1080, 1440].includes(+o.maxH) ? +o.maxH : 720,
-            maxMin: Math.max(0, Math.min(600, +o.maxMin || 0)), strict: !!o.strict, cookies: !o.strict && /^(firefox|chrome|edge|brave|opera|vivaldi|chromium)$/.test(o.cookies || '') ? o.cookies : '' } };
+            maxMin: Math.max(0, Math.min(600, +o.maxMin || 0)), strict: !!o.strict,
+            clip: o.clip && +o.clip.from >= 0 && +o.clip.to > +o.clip.from && +o.clip.to - +o.clip.from <= 1800 ? { from: Math.floor(+o.clip.from), to: Math.ceil(+o.clip.to) } : null, cookies: !o.strict && /^(firefox|chrome|edge|brave|opera|vivaldi|chromium)$/.test(o.cookies || '') ? o.cookies : '' } };
         await fsp.mkdir(j.dir, { recursive: true });
         jobs.set(id, j); work(j);
         return pub(j);

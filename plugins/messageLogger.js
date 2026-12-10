@@ -60,6 +60,7 @@ Twilight.definePlugin({
     { key: 'ghost', label: 'Show deleted messages in chat', def: true },
     { key: 'editGhost', label: 'Keep the old version of edited messages in chat (yellow + "edited" tag)', def: true },
     { key: 'highlight', label: 'Colour deleted and edited messages (red / yellow text + tag by the time). Off = they look like normal messages', def: true },
+    { key: 'tags', label: 'Show the "deleted" / "edited" tag next to the time. Off = only the red / yellow colouring', def: true },
     { key: 'toast', label: 'Notify on delete', def: true },
     { key: 'ignoreOwn', label: 'Ignore my own messages', def: true },
     { key: 'ignoreBots', label: 'Ignore bots and webhooks (no log entry, no restored message)', def: true },
@@ -109,16 +110,13 @@ Twilight.definePlugin({
     this.cache = new Map();
     this.ghosts = new Set();
     this.css = Object.assign(document.createElement('style'), {
-      textContent: `.tw-ghost [class*=markup],.tw-ghost [class*=messageContent]{color:#e5444f!important}
-.tw-ghost.tw-edited [class*=markup],.tw-ghost.tw-edited [class*=messageContent]{color:#ffd23f!important}
-.tw-tag{display:inline-block;margin:2px 0 6px 72px;padding:1px 6px;border-radius:3px;background:#e5444f;color:#fff;
+      textContent: `.tw-tag{display:inline-block;margin:2px 0 6px 72px;padding:1px 6px;border-radius:3px;background:#e5444f;color:#fff;
 font:700 10px "Segoe UI",sans-serif;letter-spacing:.12em;text-transform:uppercase}
 .tw-tag.tw-in{margin:0 0 0 6px;vertical-align:middle;line-height:14px}
 .tw-synth{list-style:none;padding:6px 16px 6px 72px}.tw-synth h3{margin:0 0 2px;font:600 15px "gg sans","Segoe UI",sans-serif;color:var(--header-primary,#fff)}
-.tw-synth time{font:12px "gg sans","Segoe UI",sans-serif;color:var(--text-muted,#949ba4);margin-left:8px}.tw-synth .markup_tw{white-space:pre-wrap;word-break:break-word;font-size:16px;line-height:1.375}
+.tw-synth time{font:12px "gg sans","Segoe UI",sans-serif;color:var(--text-muted,#949ba4);margin-left:8px}.tw-synth .markup_tw{color:var(--text-default,var(--text-normal,#dbdee1));white-space:pre-wrap;word-break:break-word;font-size:16px;line-height:1.375}
 .tw-ghost.tw-edited .tw-tag{background:#ffd23f;color:#1a1500}
-html.tw-nohl .tw-ghost [class*=markup],html.tw-nohl .tw-ghost [class*=messageContent],.tw-ghost.tw-normal [class*=markup],.tw-ghost.tw-normal [class*=messageContent]{color:inherit!important}
-html.tw-nohl .tw-tag,.tw-ghost.tw-normal .tw-tag{display:none!important}
+.tw-ghost.tw-normal .tw-tag{display:none!important}
 .tw-ghost.tw-edited .tw-tag{cursor:pointer}
 .tw-hist{position:fixed;z-index:10000;right:24px;top:72px;width:min(440px,calc(100vw - 48px));max-height:70vh;display:flex;flex-direction:column;background:var(--background-floating,var(--background-primary,#2b2d31));color:var(--text-normal,#dbdee1);border:1px solid var(--border-subtle,rgba(255,255,255,.08));border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.4);font:14px var(--font-primary,"gg sans",sans-serif)}
 .tw-hist-hd{display:flex;align-items:baseline;gap:6px;padding:10px 12px;border-bottom:1px solid var(--border-subtle,rgba(255,255,255,.06))}
@@ -133,7 +131,17 @@ html.tw-nohl .tw-tag,.tw-ghost.tw-normal .tw-tag{display:none!important}
 .tw-hist-foot{padding:6px 12px 10px;display:flex}`,
     });
     document.documentElement.append(this.css);
-    this.syncHl = () => document.documentElement.classList.toggle('tw-nohl', !Twilight.opt('MessageLogger', 'highlight', true));
+    // A <style> element rather than a class on <html>: Discord rewrites that class list on its own, which would bring the tags back.
+    this.cssTags = Object.assign(document.createElement('style'), { id: 'tw-msglog-tags' }); document.documentElement.append(this.cssTags);
+    // Red / yellow only ever ADDS a colour to highlighted copies. With the highlight off no rule matches, so Discord's own text colour applies
+    // (forcing color:inherit instead took the surrounding colour, which left the text black).
+    const paint = (sel, col) => `.tw-ghost${sel}:not(.tw-normal) [class*=markup],.tw-ghost${sel}:not(.tw-normal) [class*=messageContent]{color:${col}!important}`;
+    this.cssHl = Object.assign(document.createElement('style'), { id: 'tw-msglog-colour' }); document.documentElement.append(this.cssHl);
+    this.syncHl = () => {
+      const hl = Twilight.opt('MessageLogger', 'highlight', true);
+      this.cssHl.textContent = hl ? paint('', '#e5444f') + paint('.tw-edited', '#ffd23f') : '';
+      this.cssTags.textContent = hl && Twilight.opt('MessageLogger', 'tags', true) ? '' : '.tw-tag{display:none!important}';
+    };
     this.onOpt = e => { if (e.detail?.plugin === 'MessageLogger') this.syncHl(); };
     this.syncHl(); window.addEventListener('tw-opt', this.onOpt); // option changes arrive as an event, no polling
 
@@ -271,6 +279,6 @@ html.tw-nohl .tw-tag,.tw-ghost.tw-normal .tw-tag{display:none!important}
     if (this._hT) { clearTimeout(this._hT); Twilight.ls.local.set('msghtml', this._html); } // write out what is waiting
     this.undo?.(); this.offCtx?.(); (this.rt || []).forEach(clearTimeout); clearTimeout(this.lmT);
     this.clearGhosts?.(); document.querySelector('.tw-hist')?.remove();
-    this.css?.remove(); window.removeEventListener('tw-opt', this.onOpt); document.documentElement.classList.remove('tw-nohl');
+    this.css?.remove(); this.cssHl?.remove(); this.cssTags?.remove(); window.removeEventListener('tw-opt', this.onOpt);
   },
 });

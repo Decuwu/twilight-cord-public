@@ -83,10 +83,10 @@ Twilight.definePlugin({
     const T = Twilight, src = f => { try { return Function.prototype.toString.call(f); } catch { return ''; } };
     const nope = '__twq' + Math.random().toString(36).slice(2), F = f => T.find(x => x[nope] === undefined && f(x));
     const SHAPE = {
-      collectible: f => f.length === 4 && /initialQuest:\w+[^}]*preview:\w+/.test(src(f)),
-      code: f => f.length === 1 && /\{quest:\w+,sourceQuestContent:\w+\}=\w+/.test(src(f)) && src(f).includes('initialQuest:'),
-      inGame: f => f.length === 3 && /initialQuest:\w+,location:\w+,sourceQuestContent:\w+\}/.test(src(f)),
-      orbs: f => f.length === 3 && /initialQuest:\w+,sourceQuestContent:\w+,location:\w+\}/.test(src(f)),
+      collectible: f => f.length >= 4 && /initialQuest:\w+[^}]*preview:\w+/.test(src(f)),
+      code: f => f.length === 1 && /\{quest:\w+,sourceQuestContent:\w+(,questSeriesHero:\w+,location:\w+)\}=\w+/.test(src(f)) && src(f).includes('initialQuest:'),
+      inGame: f => f.length >= 3 && /initialQuest:\w+,location:\w+,sourceQuestContent:\w+(,questSeriesHero:\w+)?\}/.test(src(f)),
+      orbs: f => f.length >= 3 && /initialQuest:\w+,sourceQuestContent:\w+(,questSeriesHero:\w+)?,location:\w+\}/.test(src(f)),
     };
     const isHome = f => typeof f === 'function' && /fromContent:\w+,questId:\w+,searchParams/.test(src(f));
     const isEnroll = f => typeof f === 'function' && src(f).includes('QUESTS_ENROLL_BEGIN');
@@ -102,7 +102,7 @@ Twilight.definePlugin({
     const missing = Object.keys(SHAPE).filter(k => !out.claim[k]);
     if (missing.length || !out.home) {
       out.how = 'shapes';
-      const M = F(x => { let v; try { v = Object.values(x); } catch { return false; } return v.some(f => typeof f === 'function' && f.length === 4 && SHAPE.collectible(f)); });
+      const M = F(x => { let v; try { v = Object.values(x); } catch { return false; } return v.some(f => typeof f === 'function' && SHAPE.collectible(f)); });
       if (M) {
         const fns = Object.values(M).filter(f => typeof f === 'function');
         for (const k of missing) { const hit = fns.filter(SHAPE[k]); if (hit.length === 1) out.claim[k] = hit[0]; }
@@ -194,7 +194,7 @@ Twilight.definePlugin({
     const kind = this.hasReward(q, 3) ? 'collectible' : this.hasReward(q, 2) ? 'inGame' : this.hasReward(q, 4) ? 'orbs' : 'code', open = d.claim[kind];
     if (!open) { this.openQuestHome(); throw new Error("Discord's claim window was not found: opened the Quests page, claim it there"); }
     if (kind === 'collectible') open(q, LOC, LOC);       // avatar decorations and other collectibles
-    else if (kind === 'code') open({ quest: q, sourceQuestContent: LOC }); // codes and the rest
+    else if (kind === 'code') open({ quest: q, sourceQuestContent: LOC, location: LOC }); // codes and the rest
     else open(q, LOC, LOC);                               // in-game items, Orbs
   },
   // One claim from start to end: open Discord's window, then wait until Discord says claimed, says it failed, or you close the window.

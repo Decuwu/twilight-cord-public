@@ -1,5 +1,14 @@
 # Twilight-Cord changelog
 
+## 1.27.2
+<!-- auto-update -->
+**Fixed**
+- **MessageLogger:** removing the deleted or edited highlight leaves the text in its normal colour, instead of turning it black.
+- **Quest completer:** the Claim and Claim all buttons open Discord's claim window again, after a Discord update changed how it is opened.
+
+**Changed**
+- **What's new** is now a fold-down on Home, like Coming soon: press it to open or hide it. It closes when you go to another tab or page, instead of staying open over the menu.
+
 ## 1.27.1
 <!-- auto-update -->
 **Fixed**
