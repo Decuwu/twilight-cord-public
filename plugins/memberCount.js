@@ -14,8 +14,8 @@ Twilight.definePlugin({
     document.documentElement.append(me.css);
     const paint = () => {
       // Inside the scrolling list, above the first group (the panel itself lays its children out side by side).
-      const wrap = document.querySelector('[class*="membersWrap_"] [role="list"]'), gid = T.findStore('SelectedGuildStore')?.getGuildId?.();
-      if (!wrap || !gid) return;
+      const wrap = document.querySelector('[class*="membersWrap_"] [role="list"]'); if (!wrap) return;
+      const gid = T.findStore('SelectedGuildStore')?.getGuildId?.(); if (!gid) return;
       const S = T.findStore('GuildMemberCountStore'), all = S?.getMemberCount?.(gid), on = S?.getOnlineCount?.(gid); if (all == null) return;
       let el = wrap.querySelector(':scope > .tw-mc');
       if (!el) { el = document.createElement('div'); el.className = 'tw-mc'; el.innerHTML = '<span class="all"><i></i><b></b></span><span class="on"><i></i><b></b></span>'; wrap.prepend(el); }

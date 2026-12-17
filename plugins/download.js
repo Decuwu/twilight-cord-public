@@ -147,7 +147,7 @@ Twilight.definePlugin({
     return true;
   },
   isLeft(box) { return !!box && /^[\s​﻿]*\/download\b[^\n]*$/i.test(box.textContent || ''); },
-  clearLeft() { const box = this.boxEl(); if (!this.isLeft(box)) return; try { box.focus(); document.execCommand('selectAll'); document.execCommand('delete'); } catch {} },
+  clearLeft() { const box = this.boxEl(); if (!this.isLeft(box)) return; Twilight.box.set('', box); },
 
   start() {
     const me = this;

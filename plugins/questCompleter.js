@@ -82,7 +82,7 @@ Twilight.definePlugin({
     const now = Date.now();
     if (this._d && (this._d.full || now - this._d.at < 60000)) return this._d;
     const T = Twilight, src = f => { try { return Function.prototype.toString.call(f); } catch { return ''; } };
-    const nope = '__twq' + Math.random().toString(36).slice(2), F = f => T.find(x => x[nope] === undefined && f(x));
+    const nope = '__twq' + Math.random().toString(36).slice(2), F = (f, key, keepMiss) => T.find(x => x[nope] === undefined && f(x), key, keepMiss); // named: found once per Discord build, then read from the address book
     const SHAPE = {
       collectible: f => f.length >= 4 && /initialQuest:\w+[^}]*preview:\w+/.test(src(f)),
       code: f => f.length === 1 && /\{quest:\w+,sourceQuestContent:\w+(,questSeriesHero:\w+,location:\w+)\}=\w+/.test(src(f)) && src(f).includes('initialQuest:'),
@@ -93,9 +93,9 @@ Twilight.definePlugin({
     const isEnroll = f => typeof f === 'function' && src(f).includes('QUESTS_ENROLL_BEGIN');
     const out = { at: now, claim: {}, how: 'names' };
     // fast path: today's names, checked against their shapes
-    const D = F(x => typeof x.Oy === 'function' && typeof x.Oq === 'function');
+    const D = F(x => typeof x.Oy === 'function' && typeof x.Oq === 'function', 'quest:enroll:names', true);
     if (isEnroll(D?.Oy)) out.enroll = D.Oy;
-    const B = F(x => ['hJ', 'rx', 'cf', 'Df'].every(k => typeof x[k] === 'function'));
+    const B = F(x => ['hJ', 'rx', 'cf', 'Df'].every(k => typeof x[k] === 'function'), 'quest:claims:names', true);
     const NAMES = { collectible: 'hJ', code: 'rx', inGame: 'cf', orbs: 'Df' };
     if (B) for (const [k, n] of Object.entries(NAMES)) if (SHAPE[k](B[n])) out.claim[k] = B[n];
     if (isHome(B?.mA)) out.home = B.mA;
@@ -103,14 +103,14 @@ Twilight.definePlugin({
     const missing = Object.keys(SHAPE).filter(k => !out.claim[k]);
     if (missing.length || !out.home) {
       out.how = 'shapes';
-      const M = F(x => { let v; try { v = Object.values(x); } catch { return false; } return v.some(f => typeof f === 'function' && SHAPE.collectible(f)); });
+      const M = F(x => { let v; try { v = Object.values(x); } catch { return false; } return v.some(f => typeof f === 'function' && SHAPE.collectible(f)); }, 'quest:claims:shape');
       if (M) {
         const fns = Object.values(M).filter(f => typeof f === 'function');
         for (const k of missing) { const hit = fns.filter(SHAPE[k]); if (hit.length === 1) out.claim[k] = hit[0]; }
         out.home ||= fns.find(isHome);
       }
     }
-    if (!out.enroll) { out.how = 'shapes'; const E = F(x => { let v; try { v = Object.values(x); } catch { return false; } return v.some(f => typeof f === 'function' && f.length === 2 && isEnroll(f)); }); if (E) out.enroll = Object.values(E).find(f => typeof f === 'function' && f.length === 2 && isEnroll(f)); }
+    if (!out.enroll) { out.how = 'shapes'; const E = F(x => { let v; try { v = Object.values(x); } catch { return false; } return v.some(f => typeof f === 'function' && f.length === 2 && isEnroll(f)); }, 'quest:enroll:shape'); if (E) out.enroll = Object.values(E).find(f => typeof f === 'function' && f.length === 2 && isEnroll(f)); }
     out.full = !!(out.enroll && out.home && Object.keys(SHAPE).every(k => out.claim[k]));
     if (out.how === 'shapes' && !this._dSaid) { this._dSaid = true; this.say(`Discord renamed its quest functions; found them by shape instead (${['enroll', 'home', ...Object.keys(SHAPE)].filter(k => k === 'enroll' ? out.enroll : k === 'home' ? out.home : out.claim[k]).length}/6)`); }
     return this._d = out;
@@ -300,7 +300,7 @@ Twilight.definePlugin({
   // Quests that wait for Discord's own heartbeat (play a game): fake the game, then just wait for progress to reach the target.
   async heartbeatQuest(q, t) {
     const T = Twilight, appId = t.appId;
-    const ps = T.findStore('RunningGameStore'), as = T.findStore('ApplicationStreamingStore'), disp = T.dispatcher();
+    const ps = T.findStore('RunningGameStore'), disp = T.dispatcher();
     if (!disp) throw new Error('Discord dispatcher not found');
     const pid = Math.floor(Math.random() * 30000) + 1000; let undo = () => {};
     if (t.type === 'PLAY_ON_DESKTOP') {
@@ -377,6 +377,8 @@ Twilight.definePlugin({
       const all = this.quests(), st = this.store(), keys = [...new Set(all.flatMap(q => this.entries(this.cfg(q).tasks).map(e => e[0])))];
       this.say(`Quests: store ${st ? (st.getName?.() || 'found') : 'NOT FOUND'} ${this.list(st?.quests).length}, event ${(this.evt || []).length}, Discord list ${(this.remote || []).length}; ${all.length} total, ${all.filter(q => q.userStatus?.enrolledAt).length} accepted, ${all.filter(q => this.taskOf(q)).length} doable; task types: ${keys.join(',') || 'none'}`);
       { const d = all.find(q => this.taskOf(q) && q.config?.assets); if (d) this.say('Art fields: ' + Object.entries(d.config.assets).map(([k, v]) => k + '=' + String(v).slice(0, 90)).join(' ').slice(0, 420)); }
+      // Just after a restart Discord is sometimes not ready and nothing loads: try again by itself, further apart each time.
+      if (all.length) { this.tries = 0; clearTimeout(this.retryT); } else if (!s.stop) this.retryLater();
       this.notifyRewards();
       if (all.length && !all.some(q => this.taskOf(q))) this.say('Quest fields seen: ' + Object.keys(all[0].config || {}).slice(0, 8).join(','));
       // How many run at once: 2 video quests and 1 game quest (activities count as games).
@@ -412,7 +414,12 @@ Twilight.definePlugin({
     } finally { clearInterval(this.tick); clearInterval(this.lockT); Twilight.cmd({ type: 'questLock', op: 'release' }).catch(() => {}); s.running = false; s.cur = {}; s.queue = {}; try { Twilight.cmd({ type: 'report', name: this.logName(), text: s.log.join('\n') }); } catch {} Twilight.debug?.refresh?.();
       if (this.again && !s.stop) { this.again = false; this.remoteAt = 0; this.say('New quests arrived while running: checking again'); setTimeout(() => this.kick?.(), 1500); } else this.again = false; }
   },
-  stopNow() { this.state.stop = true; for (const a of [...(this.aborts || [])]) a(); this.say('Stopping'); },
+  retryLater() {
+    const wait = [20, 45, 90, 180, 300][this.tries || 0]; if (!wait || !Twilight.opt('QuestCompleter', 'auto', true)) return;
+    this.tries = (this.tries || 0) + 1; this.say(`No quests loaded: trying again in ${wait} s`);
+    clearTimeout(this.retryT); this.retryT = setTimeout(() => this.run(), wait * 1000);
+  },
+  stopNow() { clearTimeout(this.retryT); this.state.stop = true; for (const a of [...(this.aborts || [])]) a(); this.say('Stopping'); },
   // What runs next, in the order the workers will take it (accepted and new quests together: in progress first, then Prioritise, then
   // quickest; new ones only when "accept automatically" is on). Start times are estimates: 2 video slots and 1 game slot, freed by what runs now.
   plan() {
@@ -573,5 +580,5 @@ Twilight.definePlugin({
     }
     if (tr.lastElementChild !== el) tr.append(el); // after Discord's back / forward arrows
   },
-  stop() { clearTimeout(this.t0); window.removeEventListener('tw-opt', this.onOpt); clearInterval(this.lockT); Twilight.cmd({ type: 'questLock', op: 'release' }).catch(() => {}); this.stopCDom?.(); this.cs?.remove(); document.querySelectorAll('.twq-count').forEach(e => e.remove()); this.state.stop = true; this.state.stopClaim = true; this.state.abort?.(); this.undoFlux?.(); },
+  stop() { clearTimeout(this.t0); clearTimeout(this.retryT); window.removeEventListener('tw-opt', this.onOpt); clearInterval(this.lockT); Twilight.cmd({ type: 'questLock', op: 'release' }).catch(() => {}); this.stopCDom?.(); this.cs?.remove(); document.querySelectorAll('.twq-count').forEach(e => e.remove()); this.state.stop = true; this.state.stopClaim = true; this.state.abort?.(); this.undoFlux?.(); },
 });

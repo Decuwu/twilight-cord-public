@@ -948,6 +948,7 @@ background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50%,rgba
     toggle,
     refresh: () => popup.isOpen() && POP.view === 'Menu' && render(),
     page: () => (searchMode ? 'Search' : pin || nav.tab),
+    pages: () => ({ groups: Object.fromEntries(Object.keys(SUBS).map(t => [t, [...SUBS[t]]])), tabs: pinTabs() }), // every page there is (tests draw each one)
     // Open the menu on a page: a header tab ('Quests', 'Friends') or a sidebar group and page ('Discord', 'Servers').
     go(where, sub) { setSearch(false); if (PINS[where]) { closeWhatsNew(); fb.open = false; pin = where; popup.open('Menu'); } else { goto(where, sub); popup.open('Menu'); } popup.show('Menu'); }, // which menu page is showing (a plugin can skip redraws while it is not on screen)
     init(opts = {}) {

@@ -76,29 +76,73 @@
   };
 
   let navFn; // Discord's router function, found once (see go)
-  const find = f => {
-    grab();
-    if (!wreq) return;
+  // Every walk over Discord's modules is counted (Cost tab, Twilight.cost.find), so a lookup that keeps walking shows up as a number.
+  // The last 40 are kept with who asked, how long it took and whether it found anything (walks.log).
+  const walks = { n: 0, ms: 0, max: 0, log: [] };
+  const _st0 = window.setTimeout.bind(window), lsGet = k => ls.get(k, null), lsSet = (k, v) => ls.set(k, v); // (ls is set up further down)
+  const walked = (t0, hit, f) => {
+    const dt = performance.now() - t0; walks.n++; walks.ms += dt; if (dt > walks.max) walks.max = dt;
+    walks.log.push([Math.round(t0), +dt.toFixed(1), cur || '-', hit ? 1 : 0, String(f).replace(/\s+/g, ' ').slice(0, 70)]); if (walks.log.length > 40) walks.log.shift();
+  };
+  // Module address book (1.27.4.d4). A lookup that is given a name remembers WHERE it found its module: the module id and export
+  // name, which stay the same for one Discord build. The next start reads that one place instead of walking ~9,500 modules
+  // (measured on Stable: 9 walks, 105 ms, in the first 6 s of a start, the longest a single 44 ms stall). After a Discord update
+  // the first start walks once per name and writes the new places down. What is found is always checked with the lookup's own test.
+  let book = null, bookT = 0;
+  const bookOf = () => {
+    if (book) return book;
+    const b = String(window.GLOBAL_ENV?.BUILD_NUMBER || ''); if (!b) return null; // Discord's page has not said which build it is yet
+    const saved = lsGet('modAt:' + chan()); book = saved && saved.b === b && saved.m && typeof saved.m === 'object' ? saved : { b, m: {} };
+    return book;
+  };
+  const bookSave = () => { clearTimeout(bookT); bookT = _st0(() => lsSet('modAt:' + chan(), book), 2000); };
+  // one book per Discord (Stable, PTB and Canary can share this folder and its settings, and each has its own build)
+  const chan = () => String(window.GLOBAL_ENV?.RELEASE_CHANNEL || 'stable').toLowerCase();
+  const at = (id, k) => { try { const e = wreq.c[id]?.exports; return e == null ? undefined : k === '' ? e : e[k]; } catch { return undefined; } };
+  // undefined = no saved place (walk); null = saved, but that module has not run yet (too early: no walk during start-up)
+  const fromBook = (key, f) => {
+    const bk = bookOf(), places = bk?.m[key]; if (!places) return undefined;
+    const out = []; let notYet = 0;
+    for (const [id, k] of places) {
+      const x = at(id, k);
+      if (x === undefined) { if (!(id in wreq.c)) { notYet++; continue; } delete bk.m[key]; return undefined; } // that module has not run yet / the export is gone
+      let ok = false; try { ok = !!f(x); } catch {}
+      if (!ok) { delete bk.m[key]; return undefined; } // no longer what it was: walk again
+      out.push({ id, x });
+    }
+    // Several places can hold the same thing (React's element maker sits in 44 modules): the ones that are there are enough.
+    if (out.length || !notYet) return out; // (an empty list with nothing missing = a remembered miss)
+    return performance.now() < 20000 ? null : undefined;
+  };
+  const walk = (f, limit, key, keepMiss) => {
+    const t0 = performance.now(), out = [], places = [];
     for (const id in wreq.c) {
       const e = wreq.c[id]?.exports;
       if (!e) continue;
-      let vals = [];
-      try { vals = Object.values(e); } catch {}
-      for (const x of [e, ...vals]) { try { if (x && f(x)) return x; } catch {} }
+      let hitK; try { if (f(e)) hitK = ''; } catch {}
+      if (hitK === undefined) { let ks = []; try { ks = Object.keys(e); } catch {} for (const k of ks) { try { const x = e[k]; if (x && f(x)) { hitK = k; break; } } catch {} } }
+      if (hitK !== undefined) { out.push({ id, x: hitK === '' ? e : e[hitK] }); places.push([id, hitK]); if (out.length >= limit) break; }
     }
+    walked(t0, out.length, f);
+    // keepMiss: "this Discord build does not have it" is written down too (an empty list), once Discord has had time to load (15 s).
+    // Only for lookups by a name Discord may have renamed, which would otherwise walk on every start until the next build.
+    if (key && (out.length || (keepMiss && performance.now() > 15000))) { const bk = bookOf(); if (bk) { bk.m[key] = places; bookSave(); } }
+    return out;
+  };
+  // find(test) walks every time. find(test, 'name') uses the address book. A test function may carry its name as test.twKey.
+  const find = (f, key = f?.twKey, keepMiss = false) => {
+    grab();
+    if (!wreq) return;
+    if (key) { const r = fromBook(key, f); if (r === null) return; if (r) return r[0]?.x; }
+    return walk(f, 1, key, keepMiss)[0]?.x;
   };
 
   // Every module that matches (up to `limit`): used by the "find upload functions" tool.
-  const findAll = (f, limit = 12) => {
-    grab(); const out = [];
-    if (!wreq) return out;
-    for (const id in wreq.c) {
-      const e = wreq.c[id]?.exports; if (!e) continue;
-      let vals = []; try { vals = Object.values(e); } catch {}
-      for (const x of [e, ...vals]) { try { if (x && f(x)) { out.push({ id, x }); break; } } catch {} }
-      if (out.length >= limit) break;
-    }
-    return out;
+  const findAll = (f, limit = 12, key = f?.twKey) => {
+    grab();
+    if (!wreq) return [];
+    if (key) { const r = fromBook(key, f); if (r === null) return []; if (r) return r; }
+    return walk(f, limit, key);
   };
 
   // ---- GTA-style notifications (top right) ----
@@ -162,10 +206,19 @@ html[data-tw-lite][data-tw-main] *{backdrop-filter:none!important;-webkit-backdr
   let fresh = !Object.keys(seed).length;
   if (fresh) try { const st = window.localStorage; for (let i = 0; i < st.length; i++) if (st.key(i)?.startsWith('twilight-')) { fresh = false; break; } } catch {}
   let saveT, savedAt = 0, saveOk = null;
+  // The message log holds chat text, so it has its own file (msglog.json). It only leaves settings.json once that file is written.
+  let logT, logFiled = !!window.__twLogFiled; try { delete window.__twLogFiled; } catch {}
+  const logSoon = () => {
+    clearTimeout(logT);
+    logT = setTimeout(async () => {
+      let ok = false; try { ok = !!(await window.Twilight?.cmd?.({ type: 'saveLog', list: mem.get('msglog') || [] }))?.ok; } catch {}
+      if (ok !== logFiled) { logFiled = ok; saveSoon(); } // first write: take it out of settings.json; a failed one: put it back
+    }, 700);
+  };
   const saveSoon = () => {
     clearTimeout(saveT);
     saveT = setTimeout(async () => {
-      const r = await window.Twilight?.cmd?.({ type: 'save', data: Object.fromEntries(mem) });
+      const r = await window.Twilight?.cmd?.({ type: 'save', data: Object.fromEntries([...mem].filter(([k]) => !(logFiled && k === 'msglog'))) });
       saveOk = !!r?.ok; if (saveOk) savedAt = Date.now();
       window.Twilight?.debug?.refresh?.();
     }, 700);
@@ -182,7 +235,7 @@ html[data-tw-lite][data-tw-main] *{backdrop-filter:none!important;-webkit-backdr
       if (mem.has(k)) return mem.get(k);
       try { const v = getStorage()?.getItem('twilight-' + k); return v == null ? d : JSON.parse(v); } catch { return d; }
     },
-    set: (k, v) => { mem.set(k, v); try { getStorage()?.setItem('twilight-' + k, JSON.stringify(v)); } catch {} saveSoon(); },
+    set: (k, v) => { mem.set(k, v); try { getStorage()?.setItem('twilight-' + k, JSON.stringify(v)); } catch {} k === 'msglog' ? logSoon() : saveSoon(); },
     persistent: () => !!getStorage(),
     fresh: () => fresh,
     file: () => ({ ok: saveOk, at: savedAt }),
@@ -207,9 +260,14 @@ html[data-tw-lite][data-tw-main] *{backdrop-filter:none!important;-webkit-backdr
     }
     if (moved || !Object.keys(seed).length) setTimeout(saveSoon, 3000);
   } catch {}
+  // Start-up cost note: the loop above is the first real read of Discord's saved page data (localStorage), and the browser loads
+  // all of it from disk at that moment (measured: ~146 ms on Stable). Discord reads the same data when it starts, so this time is
+  // moved, not added; it is shown apart (Twilight.cost.pre.storage) so it is not mistaken for Twilight's own code.
+  window.__twM?.push(['storage', performance.now()]);
+  if (!logFiled && mem.has('msglog')) setTimeout(logSoon, 3000); // move an existing log into its file
   // Settings that no code reads any more (removed features): dropped once, so they stop being loaded and re-saved with every change.
   // voicelog: VoiceLog (removed 1.15.0) · ignorelog: IgnoreWatch · glass: window glass · tabUse: old menu usage counter · fw, size2, clonerPassed: older names
-  for (const k of ['voicelog', 'ignorelog', 'glass', 'tabUse', 'fw', 'size2', 'clonerPassed', 'clonerPassedV2', 'liteAuto']) if (mem.has(k)) { mem.delete(k); try { storage?.removeItem('twilight-' + k); } catch {} setTimeout(saveSoon, 3000); }
+  for (const k of ['voicelog', 'ignorelog', 'glass', 'tabUse', 'fw', 'size2', 'clonerPassed', 'clonerPassedV2', 'liteAuto', 'storeAt', 'modAt']) if (mem.has(k)) { mem.delete(k); try { storage?.removeItem('twilight-' + k); } catch {} setTimeout(saveSoon, 3000); }
   // Plugins marked `devOnly` (test and developer tools) start switched off; turning one on in the menu is remembered in 'on'.
   const isOff = n => ls.get('off', []).includes(n) || (!!plugins.get(n)?.devOnly && !ls.get('on', []).includes(n));
   const setOff = (n, off) => {
@@ -220,12 +278,30 @@ html[data-tw-lite][data-tw-main] *{backdrop-filter:none!important;-webkit-backdr
   // Flux stores expose getName(). 1.23.0: looked up in Flux's own list of every store (Store.getAll(), about 560 stores in under 1 ms)
   // instead of walking all ~9000 webpack modules for each new name (about 18 ms per name, measured, and ~20 names are used).
   // The walk stays as the fallback. Misses are remembered for 10 s so a renamed store never costs a walk on every call.
-  const stores = new Map(), storeMiss = new Map(); let fluxAll = null, fluxN = -1;
+  const stores = new Map(), storeMiss = new Map(); let fluxAll = null, fluxN = -1, noStores = -1e9, legacy = false;
   const isStore = m => (typeof m === 'object' || typeof m === 'function') && m !== null && typeof m.getName === 'function';
   const regOf = s => { let C = s?.constructor; for (let i = 0; C && i < 4; i++, C = Object.getPrototypeOf(C)) if (typeof C.getAll === 'function') return C; return null; };
   const fromRegistry = n => {
     // unlock: any one store leads to the list. The walk stops at the first store it meets (~2 ms, measured), not at a named one (5-40 ms).
-    if (!fluxAll) { for (const s of stores.values()) if ((fluxAll = regOf(s))) break; if (!fluxAll && wreq) { const any = find(m => isStore(m) && !!regOf(m)); if (any) fluxAll = regOf(any); } }
+    if (!fluxAll) {
+      for (const s of stores.values()) if ((fluxAll = regOf(s))) break;
+      // 1.27.4.d3: plugins start before Discord has made a single store (measured: webpack is there, 0 stores). Up to d2 every
+      // name asked for then cost two walks over all modules, each name separately, and again on every retry.
+      if (!fluxAll && (grab(), wreq)) {
+        // First the place a store was found on the last start (module ids stay the same within one Discord build): no walk at all.
+        const build = String(window.GLOBAL_ENV?.BUILD_NUMBER || ''), at = ls.get('storeAt:' + chan(), null), known = !!(at && build && at.b === build);
+        if (known) try { const e = wreq.c[at.m]?.exports, x = at.k === '' ? e : e?.[at.k]; if (x && isStore(x)) fluxAll = regOf(x); } catch {}
+        // The walk is the fallback: at once on a new Discord build (then at most every 300 ms until stores exist); with a known
+        // place only if that module is still missing 4 s into the page, and every 4 s after that.
+        if (!fluxAll && (known ? performance.now() - Math.max(noStores, 0) > 4000 : performance.now() - noStores > 300)) {
+          let seen = 0; const any = find(m => isStore(m) && (seen++, !!regOf(m)));
+          if (any) {
+            fluxAll = regOf(any);
+            if (build) try { for (const id in wreq.c) { const e = wreq.c[id]?.exports; if (!e) continue; const k = e === any ? '' : Object.keys(e).find(k => e[k] === any); if (k !== undefined) { ls.set('storeAt:' + chan(), { b: build, m: id, k }); break; } } } catch {}
+          } else { noStores = performance.now(); legacy = seen >= 10; } // many stores that are in no Flux list: only then is a walk by name worth it (a stray getName() or two is not that)
+        }
+      }
+    }
     if (!fluxAll) return;
     let all; try { all = fluxAll.getAll(); } catch { return; }
     if (all.length !== fluxN) { fluxN = all.length; for (const s of all) { try { const k = s.getName(); if (typeof k === 'string' && !stores.has(k)) stores.set(k, s); } catch {} } }
@@ -237,15 +313,20 @@ html[data-tw-lite][data-tw-main] *{backdrop-filter:none!important;-webkit-backdr
     let s = fromRegistry(n);
     // Once Flux's list is known, a store missing from it has not been created yet (stores add themselves when made), so walking every
     // module cannot find it either: skip the walk (1.23.0.d3; Discord creates some stores, like QuestStore, a few seconds after start).
-    if (!s && !fluxAll) { s = find(m => isStore(m) && m.getName() === n); if (s) { stores.set(n, s); fromRegistry(n); } } // the first hit also unlocks the registry
-    if (s) storeMiss.delete(n); else storeMiss.set(n, Date.now());
+    if (!s && !fluxAll) {
+      if (!wreq || !legacy) return; // no stores anywhere yet: not a miss for this name, just too early (asked again on the next call)
+      s = find(m => isStore(m) && m.getName() === n); if (s) { stores.set(n, s); fromRegistry(n); } // the first hit also unlocks the registry
+    }
+    // A miss is only remembered where it cost a walk. With Flux's list the next ask is free, so a store Discord makes later
+    // (QuestStore, a few seconds in) is seen on the next call instead of up to 10 s later.
+    if (s) storeMiss.delete(n); else if (!fluxAll) storeMiss.set(n, Date.now());
     return s;
   };
 
   // One shared fetch/XHR wrapper. A hook receives {url, method, body}; it may edit req.body or return 'block'.
   const netHooks = new Set(), netW = new Map();
   let netOn = false;
-  const cost = { start: 0, flux: { ms: 0, n: 0 }, net: { ms: 0, n: 0 }, at: Date.now(), by: {}, stalls: [] };
+  const cost = { start: 0, flux: { ms: 0, n: 0 }, net: { ms: 0, n: 0 }, find: walks, at: Date.now(), by: {}, stalls: [] };
   // ---- cost meter: every plugin's CPU time is counted by name (events, timers, observers, network checks) ----
   let cur = null; // the plugin whose code is running right now
   const slot = n => cost.by[n] ||= { ms: 0, n: 0, max: 0, start: 0 };
@@ -333,7 +414,7 @@ html[data-tw-lite][data-tw-main] *{backdrop-filter:none!important;-webkit-backdr
     return out;
   };
   let disp, sendMod; const waiters = new Set(); let waitT = 0;
-  const dispatcher = () => disp ||= find(isDispatcher);
+  const dispatcher = () => disp ||= find(isDispatcher, 'dispatcher');
 
   // Discord's own web client (the one every request goes through), so calls are signed in as you.
   let restMod;
@@ -341,7 +422,7 @@ html[data-tw-lite][data-tw-main] *{backdrop-filter:none!important;-webkit-backdr
   // function (so they pass a plain "has .post" test and reply {locale, ast}); a made-up property name catches those.
   const NOPE = '__twNope' + Math.random().toString(36).slice(2);
   const rest = () => restMod ||= find(m => m[NOPE] === undefined && !m._dispatcher && !('Request' in m)
-    && ['get', 'post', 'put', 'patch', 'del'].every(k => typeof m[k] === 'function'));
+    && ['get', 'post', 'put', 'patch', 'del'].every(k => typeof m[k] === 'function'), 'rest');
 
   // ---- one shared page watcher: Discord redraws all the time, and every MutationObserver on the whole page makes the browser record
   // every change once more. So there is exactly one, and each user (message scanner, menu rows, plugins via Twilight.onDom) gets a
@@ -546,6 +627,23 @@ html[data-tw-lite][data-tw-main] *{backdrop-filter:none!important;-webkit-backdr
     onDom: (name, fn, ms = 500) => domWatch(timed(name, fn), Math.max(100, ms)),
     _domWatch: domWatch, // for the menu (not counted as a plugin in the Cost tab)
     // Native slash commands: a plugin adds { name, id, desc, opts:[{name,description,required,max_length}], run(values) }; the Tag commands plugin shows them in Discord's command list.
+    // The message box. Discord's box is a Slate editor, so text must be changed through the editor: writing to the page
+    // (execCommand) changes only what is on screen, and the words then sit in a layer over the box that Discord doesn't know about.
+    box: {
+      el() { const all = [...document.querySelectorAll('[role="textbox"][contenteditable="true"]')]; return all.find(b => b.closest('[class*="channelTextArea_"]') && !b.closest('li[id^="chat-messages-"]')) || all[0] || null; },
+      editor(b) { try { let f = b[Object.keys(b).find(k => k.startsWith('__reactFiber'))]; for (let i = 0; i < 60 && f; i++, f = f.return) { const ed = f.memoizedProps?.editor; if (ed?.children && typeof ed.insertText === 'function') return ed; } } catch {} return null; },
+      // Replaces everything in the box with text ('' empties it). false = nothing was changed.
+      set(text, b = this.el()) {
+        const ed = b && this.editor(b); if (!ed) return false;
+        try {
+          b.focus();
+          const n = ed.children.length - 1, last = ed.children[n], li = last.children.length - 1;
+          ed.apply({ type: 'set_selection', properties: ed.selection, newProperties: { anchor: { path: [0, 0], offset: 0 }, focus: { path: [n, li], offset: (last.children[li].text || '').length } } });
+          ed.deleteFragment(); if (text) ed.insertText(text);
+          return true;
+        } catch (e) { window.Twilight.log('message box', e); return false; }
+      },
+    },
     slash: { cmds: new Map(), add(d) { this.cmds.set(d.name, d); this.onChange?.(); }, remove(n) { this.cmds.delete(n); this.onChange?.(); } }, // chat commands: name -> { help, run(args, channelId) }
     find, findAll,
     chatButton, refreshChatButtons: () => paintChat(),
@@ -662,6 +760,10 @@ html[data-tw-lite][data-tw-main] *{backdrop-filter:none!important;-webkit-backdr
       notify(fill(c.title), fill(c.msg), +c.ms || 4000, c.type);
     },
     start(css, opts = {}) {
+      // how long the page was held up before Discord's own code: building the bundle (main process) and running its definitions
+      { const m = window.__twM || [], t0 = +window.__twT0 || performance.now(), pre = cost.pre = { build: +window.__twBuild || 0, total: +(performance.now() - t0).toFixed(1) }; let p = t0;
+        for (const [k, t] of m) { pre[k] = +(t - p).toFixed(1); p = t; } pre.plugins = +(performance.now() - p).toFixed(1); }
+      try { delete window.__twBuild; delete window.__twT0; delete window.__twM; } catch {}
       const go = () => {
         if (css) document.documentElement.append(Object.assign(document.createElement('style'), { textContent: scoped(css) }));
         const t0 = performance.now();
@@ -672,6 +774,7 @@ html[data-tw-lite][data-tw-main] *{backdrop-filter:none!important;-webkit-backdr
         window.Twilight.version = opts.version; // set before plugins start so they can show it
         plugins.forEach(p => { if (!isOff(p.name) && !(ls.get('lite', false) && p.heavy)) { const t1 = performance.now(); try { cur = p.name; p.start?.(); } catch (e) { console.error('[twilight]', p.name, e); } finally { cur = null; slot(p.name).start = performance.now() - t1; } } });
         cost.start = performance.now() - t0;
+        cost.boot = { webpack: !!wreq, stores: stores.size, walks: walks.n, walkMs: walks.ms }; // what Discord had ready when the plugins started
         // Start-up screen log: how many plugins started, then the moment Discord's connection is up.
         try {
           const n = [...plugins.keys()].filter(k => !isOff(k)).length;

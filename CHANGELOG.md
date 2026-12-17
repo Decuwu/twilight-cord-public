@@ -1,5 +1,18 @@
 # Twilight-Cord changelog
 
+## 1.27.4
+<!-- auto-update -->
+**Changed**
+- **MessageLogger:** the log now has its own file (`msglog.json`) instead of sitting in your settings file.
+- **Lighter start-up:** Twilight remembers where it found the parts of Discord it needs, so later starts no longer search all of Discord's code for them (that search caused short stutters in the first seconds, up to 120 ms each). After a Discord update the first start searches once and remembers again.
+- **Faster start, measured** (same PC, warm restarts): plugins start in 22 ms instead of 42 ms. The first minute used to hold 9-12 searches of Discord's code (105-280 ms in all, the longest stall 120 ms); now there are none. Building the start-up bundle went from 19 ms to 6-8 ms.
+- The mod's files are read while Discord shows its start-up screen, and upkeep that is only about later starts waits until Discord is open.
+- **PlatformIndicators** does about half the work per element Discord draws.
+- **Top ^** no longer makes Discord recalculate the whole page's style when it puts its button in.
+**Fixed**
+- Command text could appear in a layer over the message box instead of in it (/tag, /petpet, /download).
+- **Quest completer:** if no quests load just after Discord starts, it tries again by itself instead of waiting for a restart.
+
 ## 1.27.3
 <!-- auto-update -->
 **Changed**

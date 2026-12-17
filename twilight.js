@@ -13,7 +13,11 @@ if (process.type === 'browser') {
   let cfgC = null;
   const config = () => { let m = 0; try { m = fs.statSync(path.join(__dirname, 'config.json')).mtimeMs; } catch {} if (!cfgC || cfgC.m !== m) cfgC = { m, v: json('config.json') }; return cfgC.v; };
   // One line per event in reports/launch.txt (starts, restarts, page ready), so a restart can be checked from the folder.
-  const note = s => { try { fs.mkdirSync(path.join(__dirname, 'reports'), { recursive: true }); fs.appendFileSync(path.join(__dirname, 'reports', 'launch.txt'), `${new Date().toISOString()} ${s}\n`); } catch {} };
+  const LOG = path.join(__dirname, 'reports', 'launch.txt'); let logDir = false;
+  const note = s => { try { if (!logDir) { fs.mkdirSync(path.dirname(LOG), { recursive: true }); logDir = true; } fs.appendFileSync(LOG, `${new Date().toISOString()} ${s}\n`); } catch {} };
+  // Start-up timeline (1.27.4.d3): when each step of this start happened, in ms after this file loaded. Written as ONE line in
+  // launch.txt once the page is ready, so a slow start shows whether the time went to Discord (window, page load) or to Twilight.
+  const T0 = Date.now(), marks = {}; const mark = (k, v) => { if (!(k in marks)) marks[k] = v ?? Date.now() - T0; };
   // Which Discord this is. Stable, PTB and Canary share this folder, so anything aimed at one of them checks this.
   const CHANNEL = (b => b.includes('ptb') ? 'ptb' : b.includes('canary') ? 'canary' : 'stable')(path.basename(process.execPath).toLowerCase());
   // Restart through Discord's own Update.exe, the way the Start menu shortcut opens it: that starts the NEWEST app-* build.
@@ -121,7 +125,16 @@ if (process.type === 'browser') {
     for (const k of ['devOnly', 'heavy', 'actionOnly']) m[k] = new RegExp(`\\b${k}:\\s*true`).test(head);
     return m.name ? m : null;
   };
+  // The mod's own files are read ahead while Discord shows its start-up screen (1.27.4.d3), so the first page load does not wait for
+  // ~40 file reads (the page is held up for as long as build() takes). Used once: a reload or an update reads fresh from disk.
+  let ahead = null;
+  const readAhead = () => {
+    const m = new Map(), files = ['core.js', 'debug.js', ...listPlugins().map(n => `plugins/${name(n)}.js`), ...(config().themes || []).map(n => `themes/${name(n)}.css`)];
+    Promise.all(files.map(f => fs.promises.readFile(path.join(__dirname, f), 'utf8').then(t => m.set(f, t), () => {}))).then(() => { if (ahead === null) ahead = m; });
+  };
   const build = () => {
+    const pre = ahead instanceof Map ? ahead : null; ahead = false; // false: used up (or made stale), never filled again
+    const read = f => pre?.get(f) ?? (() => { try { return fs.readFileSync(path.join(__dirname, f), 'utf8'); } catch { return ''; } })();
     const cfg = config(), off = new Set(cfg.disabled || []);
     const st = json('settings.json'), offList = new Set(Array.isArray(st.off) ? st.off : []), onList = new Set(Array.isArray(st.on) ? st.on : []);
     // Safe mode: only the core and the menu load (no plugins, no themes). Switch on with the menu, config.json "safeMode": true,
@@ -140,11 +153,13 @@ if (process.type === 'browser') {
     }).join('\n');
     const css = safe ? '' : (cfg.themes || []).map(n => read(`themes/${name(n)}.css`)).join('\n');
     const opts = { version: json('manifest.json').version || '?', debugKey: cfg.debugKey, safe, sizes, hasKey: false };
+    const log = json('msglog.json'), logFiled = Array.isArray(log); if (logFiled) st.msglog = log; // chat text: kept out of settings.json
     const seed = JSON.stringify(st).replace(/</g, '\\u003c');
-    const body = `${read('core.js')}\n${read('debug.js')}\n${plugins}`;
+    const mk = l => `\n;window.__twM.push([${JSON.stringify(l)},performance.now()]);\n`; // start-up cost of each part (Twilight.cost.pre)
+    const body = `${mk('seed')}${read('core.js')}${mk('core')}${read('debug.js')}${mk('menu')}${plugins}`;
     opts.kb = Math.round((body.length + css.length) / 1024);
     // sourceURL names the bundle in DevTools, stack traces and CPU profiles (otherwise it shows up as an anonymous script).
-    return `window.__twSeed=${seed};\n${body}\nTwilight.start(${JSON.stringify(css)},${JSON.stringify(opts)});\n//# sourceURL=twilight-bundle.js`;
+    return `window.__twT0=performance.now();window.__twM=[];window.__twSeed=${seed};window.__twLogFiled=${logFiled};\n${body}\nTwilight.start(${JSON.stringify(css)},${JSON.stringify(opts)});\n//# sourceURL=twilight-bundle.js`;
   };
 
   // ---- Start-up screen (1.18.0): Discord's small "Starting…" window, restyled the moment Twilight loads (about half a second
@@ -238,9 +253,9 @@ ${splashCfg().log ? `#splash{padding-bottom:66px!important}
       if (w.id === global.mainWindowId) {
         mainWin = w; w.once('closed', () => { if (mainWin === w) mainWin = null; });
         try { rememberWindow(w); } catch (e) { note('window memory failed: ' + (e && e.message || e)); }
-        boot('opening main window');
-        w.webContents.once('did-start-loading', () => boot('loading ' + (CHANNEL === 'stable' ? '' : CHANNEL + '.') + 'discord.com'));
-        w.webContents.once('dom-ready', () => boot('page loaded'));
+        boot('opening main window'); mark('window');
+        w.webContents.once('did-start-loading', () => { mark('load'); boot('loading ' + (CHANNEL === 'stable' ? '' : CHANNEL + '.') + 'discord.com'); });
+        w.webContents.once('dom-ready', () => { mark('dom'); boot('page loaded'); });
         return;
       }
       if (!mainWin) return; // splash / updater windows
@@ -410,6 +425,12 @@ ${splashCfg().log ? `#splash{padding-bottom:66px!important}
       fs.writeFileSync(path.join(dir, c.name), c.text);
       return { ok: true };
     }
+    if (c?.type === 'saveLog' && Array.isArray(c.list)) {
+      const text = JSON.stringify(c.list);
+      if (text.length > 4e6) return { ok: false };
+      writeAtomic('msglog.json', text);
+      return { ok: true };
+    }
     if (c?.type === 'save' && c.data && typeof c.data === 'object' && !Array.isArray(c.data)) {
       const text = JSON.stringify(c.data);
       if (text.length > 2e6) return { ok: false };
@@ -463,7 +484,12 @@ ${splashCfg().log ? `#splash{padding-bottom:66px!important}
       return r.status >= 200 && r.status < 300 ? { ok: true } : { ok: false, error: r.status === 429 ? 'Too many reports right now, try again in a minute' : 'Could not send (' + (r.status || r.error) + ')' };
     }
     if (c?.type === 'boot' && typeof c.step === 'string') { boot(c.step); return { ok: true }; }
-    if (c?.type === 'ready') { note(`page ready ${CHANNEL} v${json('manifest.json').version || '?'}`); return { ok: true }; }
+    if (c?.type === 'ready') {
+      note(`page ready ${CHANNEL} v${json('manifest.json').version || '?'}`);
+      if (!('page' in marks)) { mark('page'); const at = k => k in marks ? `+${marks[k]}` : '?';
+        note(`boot ${CHANNEL}: app ready ${at('ready')} (our work ${marks.ours ?? '?'} ms) · window ${at('window')} · page load ${at('load')} · bundle built in ${marks.build ?? '?'} ms at ${at('code')} · dom ${at('dom')} · page ready ${at('page')}`); }
+      return { ok: true };
+    }
     return null;
   });
 
@@ -539,6 +565,7 @@ ${splashCfg().log ? `#splash{padding-bottom:66px!important}
       try {
         for (const [f, buf] of data) { const out = path.join(__dirname, f); fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out + '.new', buf); staged.push(out); }
       } catch (e) { for (const o of staged) fs.rmSync(o + '.new', { force: true }); throw e; }
+      ahead = false; // files are changing: what was read ahead is stale
       for (const o of staged) swap(o + '.new', o);
       // remove files we managed before that the new manifest dropped (never touches files we didn't ship)
       for (const f of json('manifest.json').files || [])
@@ -602,7 +629,7 @@ ${splashCfg().log ? `#splash{padding-bottom:66px!important}
 
   let pending, delivered = false;
   const { app, session } = require('electron');
-  ipcMain.on('twilight:code', e => { const code = build(); e.returnValue = code; boot(`injecting twilight (${Math.round(code.length / 1024)} KB)`); });
+  ipcMain.on('twilight:code', e => { const t = Date.now(), code = build(), ms = Date.now() - t; e.returnValue = `window.__twBuild=${ms};` + code; mark('build', ms); mark('code'); boot(`injecting twilight (${Math.round(code.length / 1024)} KB)`); });
   ipcMain.handle('twilight:update', async () => {
     const r = await pending;
     if (delivered) return null;
@@ -610,7 +637,10 @@ ${splashCfg().log ? `#splash{padding-bottom:66px!important}
     return r;
   });
   app.whenReady().then(() => {
-    try { keepHook(); } catch {}
+    mark('ready'); const tR = Date.now();
+    // 1.27.4.d3: this runs BEFORE Discord opens its first window, so only what this start needs stays here. Looking after the hook
+    // of the next Discord build, PTB's owner files and the log's size wait until Discord is up (they are about later starts).
+    const later = [() => keepHook(), () => { try { if (fs.statSync(LOG).size > 262144) { const t = fs.readFileSync(LOG, 'utf8'); fs.writeFileSync(LOG, t.slice(t.indexOf('\n', t.length - 131072) + 1)); } } catch {} }];
     // 1.23.0: plugin files from removed features that older updaters left behind (each one was still loaded on every start)
     for (const f of ['plugins/windowButtons.js', 'plugins/hello.js', 'plugins/glassTheme.js', 'plugins/voiceLog.js', 'plugins/spit.js']) { try { if (fs.existsSync(path.join(__dirname, f))) { fs.rmSync(path.join(__dirname, f), { force: true }); note('removed retired ' + f); } } catch {} }
     note(`started ${CHANNEL} ${path.basename(path.dirname(process.execPath))} v${json('manifest.json').version || '?'}`);
@@ -630,6 +660,9 @@ ${splashCfg().log ? `#splash{padding-bottom:66px!important}
     pending = check().catch(e => ({ error: e.message }));
     const s = session.defaultSession;
     s.setPreloads([...s.getPreloads(), __filename]);
+    try { readAhead(); } catch {}
+    mark('ours', Date.now() - tR);
+    setTimeout(() => { const t = Date.now(); for (const f of later) { try { f(); } catch {} } note(`housekeeping ${CHANNEL}: ${Date.now() - t} ms, 5 s after start`); }, 5000).unref?.();
   });
 } else if (location.hostname.endsWith('discord.com') && !window.opener) { // not in pop-out windows
   // Lets the page (Twilight's Theme tab) talk to the main process: a request event in, a reply event out.

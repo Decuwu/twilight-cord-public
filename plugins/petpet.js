@@ -111,7 +111,7 @@ Twilight.definePlugin({
   isLeft(box) { return !!box && /^[\s\u200b\ufeff]*\/petpet\b[^\n]*$/i.test(box.textContent || ''); },
   clearLeft() {
     const box = this.boxEl(); if (!this.isLeft(box)) return;
-    try { box.focus(); document.execCommand('selectAll'); document.execCommand('delete'); } catch {}
+    Twilight.box.set('', box);
   },
   async run(text) {
     if (Date.now() - (this.ranAt || 0) < 1500) return; this.ranAt = Date.now();

@@ -106,7 +106,7 @@ Twilight.definePlugin({
       ];
       const li = t.closest?.('li[id^="chat-messages-"]'), info = li && T.msgScan.info(li), msg = info?.msg;
       if (!msg) return null;
-      const ch = T.findStore('ChannelStore')?.getChannel?.(msg.channel_id), copy = (txt, what) => navigator.clipboard.writeText(txt).then(() => T.notify('Copied', what, 1800, 'success'), () => T.notify('Copy failed', what, 3000, 'error'));
+      const copy = (txt, what) => navigator.clipboard.writeText(txt).then(() => T.notify('Copied', what, 1800, 'success'), () => T.notify('Copy failed', what, 3000, 'error'));
       const out = [
         { label: 'Copy as Markdown', icon: 'markdown', run: () => copy(me.clean(msg), 'Message as markdown') },
         { label: 'Remind Me', icon: 'bell', run: () => openRemind(info, msg) },

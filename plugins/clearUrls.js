@@ -40,7 +40,8 @@ Twilight.definePlugin({
     Twilight.net.add(this.hook);
 
     // 2) Hook Discord's own sendMessage/editMessage (what the chat box calls), in case requests are built another way.
-    this.cancel = Twilight.waitFor(m => typeof m.sendMessage === 'function' && typeof m.editMessage === 'function', m => {
+    const isSend = m => typeof m.sendMessage === 'function' && typeof m.editMessage === 'function'; isSend.twKey = 'sendEdit'; // remembered place: no walk over Discord's modules on later starts
+    this.cancel = Twilight.waitFor(isSend, m => {
       try {
         const send = m.sendMessage, edit = m.editMessage;
         m.sendMessage = function (ch, msg, ...r) { fix(msg); return send.call(this, ch, msg, ...r); };

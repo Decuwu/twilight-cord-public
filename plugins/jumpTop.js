@@ -10,6 +10,8 @@ Twilight.definePlugin({
   start() {
     const T = Twilight, me = this;
     me.css = Object.assign(document.createElement('style'), { textContent:
+      // the button's box: only made a positioning parent where Discord's own CSS says nothing about it (:where = no weight)
+      ':where(.tw-top-host){position:relative}' +
       '.tw-top{position:absolute;right:10px;top:-24px;z-index:2;display:flex;align-items:center;gap:3px;height:20px;padding:0 8px;border-radius:10px;cursor:pointer;user-select:none;' +
       'font:600 12px/20px var(--font-primary,"gg sans",sans-serif);color:var(--interactive-normal,#b5bac1);background:var(--background-base-lower,var(--background-secondary,#2b2d31));border:1px solid var(--border-subtle,rgba(255,255,255,.06));box-shadow:0 1px 3px rgba(0,0,0,.25)}' +
       '.tw-top:hover{color:var(--interactive-hover,#dbdee1);background:var(--background-mod-normal,var(--background-modifier-hover,#35373c))}.tw-top.busy{opacity:.6;pointer-events:none}' });
@@ -31,16 +33,19 @@ Twilight.definePlugin({
     };
     const paint = () => {
       for (const box of document.querySelectorAll('main [class*="channelTextArea_"], [class*="chatContent_"] [class*="channelTextArea_"]')) {
-        if (box.querySelector(':scope > .tw-top') || box.closest('[class*="sidebar"]')) continue;
+        if (box.closest('[class*="sidebar"]')) continue;
+        // 1.27.4.d6: no getComputedStyle here. It made the browser work out the style of the whole page in the middle of Discord
+        // drawing a chat (measured: one 49.5 ms stall at start-up). A class with a weightless CSS rule does the same job.
+        if (!box.classList.contains('tw-top-host')) box.classList.add('tw-top-host');
+        if (box.querySelector(':scope > .tw-top')) continue;
         const b = document.createElement('div'); b.className = 'tw-top'; b.setAttribute('role', 'button'); b.tabIndex = 0; b.title = 'Jump to the first message';
         b.textContent = 'Top ^'; b.onclick = e => { e.preventDefault(); e.stopPropagation(); jump(b); };
         b.onmousedown = e => { e.preventDefault(); e.stopPropagation(); }; // keep focus where it is, so Discord does not redraw the box mid-click
         b.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); jump(b); } };
-        if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
         box.append(b);
       }
     };
     me.off = T.onDom('JumpToTop', paint, 600); paint();
   },
-  stop() { this.off?.(); document.querySelectorAll('.tw-top').forEach(n => n.remove()); this.css?.remove(); },
+  stop() { this.off?.(); document.querySelectorAll('.tw-top').forEach(n => n.remove()); document.querySelectorAll('.tw-top-host').forEach(n => n.classList.remove('tw-top-host')); this.css?.remove(); },
 });

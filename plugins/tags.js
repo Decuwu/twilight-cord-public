@@ -44,9 +44,7 @@ Twilight.definePlugin({
   },
   // Puts text in the message box (empty text clears it).
   fill(text) {
-    const b = document.querySelector('[role="textbox"][contenteditable="true"]'); if (!b) return;
-    b.focus();
-    try { document.execCommand('selectAll'); if (text) document.execCommand('insertText', false, text); else document.execCommand('delete'); } catch {}
+    Twilight.box.set(text);
   },
   run(cmd, fill = t => this.fill(t)) {
     const T = Twilight, me = this, tags = { ...T.ls.get('tags', {}) }, quote = s => '> ' + String(s).replace(/\s+/g, ' ').slice(0, 140) + (String(s).length > 140 ? '…' : '');
